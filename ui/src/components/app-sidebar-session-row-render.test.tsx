@@ -26,7 +26,9 @@ import { renderSidebarAgentCard, SidebarNewSessionAction } from "./app-sidebar-r
 import { projectSidebarSession } from "./app-sidebar-session-navigation.test-support.ts";
 import { renderSessionTree as SessionTree } from "./app-sidebar-session-row-render.tsx";
 import { AppSidebarOwner, type AppSidebarElement } from "./app-sidebar.tsx";
+import { createSessionAttention } from "./session-attention.ts";
 import { resolveSidebarSessionRowSubtitle } from "./session-row-subtitle.ts";
+import { SidebarOrderScope, createSidebarOrderScope } from "./sidebar-session-order.ts";
 import {
   parseSidebarSnapshot,
   restoreSnapshotSession,
@@ -114,6 +116,52 @@ function mountObservedHost(
   mountSolid(() => view(observed.host), { container });
   return observed.update;
 }
+
+it("keeps the fourth child under the pointer when a hidden sibling moves up", async () => {
+  const { host, container, context } = createHost("chip");
+  const children = [1, 2, 3, 4, 5].map((id) =>
+    Object.assign(projectSidebarSession({ key: `agent:main:child-${id}` }), { isChild: true }),
+  );
+  const parent = {
+    ...projectSidebarSession({ key: "agent:main:thread" }),
+    children,
+    childSessionKeys: children.map((child) => child.key),
+  };
+  host.sessionProjection.children.toggle(parent.key);
+  const [current, setCurrent] = createSignal(parent);
+  let hold: () => () => void;
+  mountSolid(
+    () => {
+      host.attention = createSessionAttention(
+        context,
+        host.attentionQuestions,
+        container,
+        () => true,
+      );
+      const order = createSidebarOrderScope(() => true);
+      hold = order.hold;
+      return (
+        <SidebarOrderScope value={order}>
+          <SessionTree host={host} session={current()} />
+        </SidebarOrderScope>
+      );
+    },
+    { container },
+  );
+  const row = (index: number) =>
+    container.querySelector(`[data-session-key="agent:main:child-${index}"]`);
+  await waitForSolid(() => expect(row(4)).not.toBeNull());
+  expect(row(5)).toBeNull();
+  const fourth = row(4);
+  const end = hold!();
+  flush();
+  setCurrent({ ...parent, children: [children[4]!, ...children.slice(0, 4)] });
+  flush();
+  expect(row(4)).toBe(fourth);
+  end();
+  await waitForSolid(() => expect(row(5)).not.toBeNull());
+  expect(row(4)).toBeNull();
+});
 
 it("keeps ordinary child-load retries for folded children when expanded", async () => {
   const key = "agent:main:thread";

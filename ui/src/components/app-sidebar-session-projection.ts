@@ -406,7 +406,7 @@ export class SidebarSessionProjection {
       rows.push(session);
       if (host.isSessionChildrenExpanded(session)) {
         visibleSessionChildren({
-          session,
+          children: session.children,
           fullyShown: host.isSessionChildrenFullyShown(session.key),
           route,
         }).forEach(append);

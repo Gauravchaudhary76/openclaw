@@ -153,7 +153,11 @@ export interface SessionListHost {
   isSessionChildrenExpanded(session: SidebarRecentSession): boolean;
   isSessionChildrenFullyShown(sessionKey: string): boolean;
   sidebarSessionHref(session: SidebarRecentSession): string;
-  handleSessionRowClick(event: MouseEvent, session: SidebarRecentSession): void;
+  handleSessionRowClick(
+    event: MouseEvent,
+    session: SidebarRecentSession,
+    displayed?: readonly SidebarRecentSession[],
+  ): void;
   toggleSessionChildren(session: SidebarRecentSession): void;
   toggleSessionMenu(session: SidebarRecentSession, trigger: HTMLElement): void;
   showMoreChildren(sessionKey: string): void;

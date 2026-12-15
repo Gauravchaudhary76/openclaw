@@ -21,10 +21,10 @@ import {
 } from "./app-sidebar-session-types.ts";
 import { showsSessionActivity } from "./session-leading-indicator.ts";
 import {
-  createSidebarRenameScope,
-  SidebarRenameScope,
-  orderWhileRenaming,
-} from "./sidebar-rename-order.ts";
+  createSidebarOrderScope,
+  SidebarOrderScope,
+  holdSessionOrder,
+} from "./sidebar-session-order.ts";
 import { createSidebarSessionWindow } from "./sidebar-session-window.tsx";
 import { SidebarViewBoundary } from "./sidebar-view-boundary.tsx";
 import { Icon } from "./solid/icon.tsx";
@@ -41,15 +41,19 @@ function SessionSection(params: {
   const host = createMemo(() => params.host),
     section = createMemo(() => params.section),
     personHeaders = createMemo(() => params.personHeaders);
-  const renameScope = createSidebarRenameScope();
+  const order = createSidebarOrderScope(
+    () => host().effectiveSessionSortMode() === "updated",
+    () => displayRows(),
+  );
   const projectRows = createMemo(() =>
     section().project && host().sessionsNestProjectGroups
       ? splitSidebarProjectRows(section().rows)
       : undefined,
   );
   const directRows = () => projectRows()?.direct ?? section().rows;
-  const displayRows = createMemo((previous: readonly SidebarRecentSession[] | undefined) =>
-    orderWhileRenaming(directRows(), previous, renameScope.editing),
+  const displayRows: () => readonly SidebarRecentSession[] = createMemo(
+    (previous: readonly SidebarRecentSession[] | undefined) =>
+      holdSessionOrder(directRows(), previous, order.held),
   );
   const collapsed = createMemo(
     () =>
@@ -414,10 +418,21 @@ function SessionSection(params: {
               <div
                 ref={sessionWindow.bind}
                 class="sidebar-session-window"
+                onPointerMove={order.approach}
+                onPointerDown={order.press}
+                onPointerUp={order.lift}
+                onPointerCancel={order.endPointer}
+                onPointerLeave={(event) => {
+                  if (event.pointerType !== "touch") {
+                    order.endPointer();
+                  }
+                }}
+                onClick={order.endPointer}
+                onDragStart={order.endPointer}
                 role="presentation"
                 style={{ "padding-block-end": sessionWindow.trailingSpace() }}
               >
-                <SidebarRenameScope value={renameScope}>
+                <SidebarOrderScope value={order}>
                   <For each={sessionWindow.rows()} keyed={(session) => session.key}>
                     {(session) => (
                       <SessionTree
@@ -432,7 +447,7 @@ function SessionSection(params: {
                       />
                     )}
                   </For>
-                </SidebarRenameScope>
+                </SidebarOrderScope>
               </div>
             </div>
           ) : undefined}

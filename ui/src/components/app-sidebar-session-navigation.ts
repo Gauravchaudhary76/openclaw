@@ -616,9 +616,17 @@ export abstract class AppSidebarSessionNavigationElement extends AppSidebarBase 
     return this.sessionProjection.visibleTree(this.visibleSessionRowsInOrder(), this);
   }
 
-  handleSessionRowClick(event: MouseEvent, session: SidebarRecentSession) {
-    handleSidebarSessionRowClick(event, session, this.sessionSelection, (key) =>
-      this.selectSession(key, undefined, session),
+  handleSessionRowClick(
+    event: MouseEvent,
+    session: SidebarRecentSession,
+    displayed?: readonly SidebarRecentSession[],
+  ) {
+    handleSidebarSessionRowClick(
+      event,
+      session,
+      this.sessionSelection,
+      (key) => this.selectSession(key, undefined, session),
+      displayed,
     );
   }
 

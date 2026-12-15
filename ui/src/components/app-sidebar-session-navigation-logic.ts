@@ -461,6 +461,7 @@ export function handleSidebarSessionRowClick(
   session: SidebarRecentSession,
   selection: ReturnType<typeof createSidebarSessionSelection>,
   selectSession: (key: string) => void,
+  displayed?: readonly SidebarRecentSession[],
 ) {
   if (
     session.isChild
@@ -471,7 +472,7 @@ export function handleSidebarSessionRowClick(
   }
   if (!session.isChild && event.shiftKey) {
     event.preventDefault();
-    selection.extend(session.key);
+    selection.extend(session.key, displayed);
     return;
   }
   if (!session.isChild && event.altKey) {
@@ -506,8 +507,15 @@ export function createSidebarSessionSelection(
       anchor = next.has(key) ? key : null;
       publish();
     },
-    extend(key: string) {
-      const rows = readRows();
+    extend(key: string, displayed?: readonly SidebarRecentSession[]) {
+      let rows = readRows();
+      if (displayed?.length) {
+        const keys = new Set(displayed.map((row) => row.key));
+        const members = new Set(rows.filter((row) => keys.has(row.key)).map((row) => row.key));
+        const ordered = displayed.filter((row) => members.has(row.key));
+        let index = 0;
+        rows = rows.map((row) => (members.has(row.key) ? ordered[index++]! : row));
+      }
       const route = readRoute();
       const active = rows.find((row) => route.rows.has(row.key));
       anchor ??= active?.key ?? key;

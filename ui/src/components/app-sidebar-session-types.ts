@@ -301,14 +301,14 @@ export function rowDemandsVisibility(
 
 const SIDEBAR_VISIBLE_CHILD_SESSION_LIMIT = 4;
 export function visibleSessionChildren(params: {
-  session: SidebarRecentSession;
+  children: readonly SidebarRecentSession[];
   fullyShown: boolean;
   /** Read only for children past the limit, so short child lists do not depend on it. */
   route: () => SidebarRouteSelection;
 }): readonly SidebarRecentSession[] {
   return params.fullyShown
-    ? params.session.children
-    : params.session.children.filter(
+    ? params.children
+    : params.children.filter(
         (child, index) =>
           index < SIDEBAR_VISIBLE_CHILD_SESSION_LIMIT ||
           rowDemandsVisibility(child, RowVisibilityReason.Any, params.route()),

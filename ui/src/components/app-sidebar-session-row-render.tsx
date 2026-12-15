@@ -38,7 +38,7 @@ import {
   sidebarSessionRowSubtitleParams,
 } from "./session-row-subtitle.ts";
 import { sameSidebarPresentation } from "./sidebar-projection-cache.ts";
-import { SidebarRenameScope, orderWhileRenaming } from "./sidebar-rename-order.ts";
+import { SidebarOrderScope, holdSessionOrder } from "./sidebar-session-order.ts";
 import type { createSidebarSessionWindow } from "./sidebar-session-window.tsx";
 import { Icon } from "./solid/icon.tsx";
 import { InlineAlert } from "./solid/inline-alert.tsx";
@@ -66,6 +66,7 @@ function renderRecentSessionRow(params: RecentSessionParams) {
   const view = createProjection(() => params.session);
   const session = () => view;
   const actionSession = () => params.session;
+  const order = useContext(SidebarOrderScope);
   const host = createMemo(() => params.host),
     display = createMemo(() => params.display),
     listItem = createMemo(() => params.listItem ?? true),
@@ -299,7 +300,11 @@ function renderRecentSessionRow(params: RecentSessionParams) {
         aria-busy={session().titlePending ? "true" : undefined}
         onClick={(event: MouseEvent) => {
           if (!rename()) {
-            host().handleSessionRowClick(event, actionSession());
+            host().handleSessionRowClick(
+              event,
+              actionSession(),
+              event.shiftKey && order?.held() ? order.rows?.() : undefined,
+            );
           }
         }}
       >
@@ -512,17 +517,16 @@ export function renderSessionTree(params: {
     listItem = createMemo(() => params.listItem ?? true),
     icon = createMemo(() => params.icon);
   const expanded = createMemo(() => host().isSessionChildrenExpanded(session()));
-  const renameScope = useContext(SidebarRenameScope);
-  const visibleChildren = createMemo((previous: readonly SidebarRecentSession[] | undefined) =>
-    orderWhileRenaming(
-      visibleSessionChildren({
-        session: session(),
-        fullyShown: host().isSessionChildrenFullyShown(session().key),
-        route: () => trackSidebarRouteSelection(host()),
-      }),
-      previous,
-      renameScope?.editing,
-    ),
+  const order = useContext(SidebarOrderScope);
+  const children = createMemo((previous: readonly SidebarRecentSession[] | undefined) =>
+    holdSessionOrder(session().children, previous, order?.held),
+  );
+  const visibleChildren = createMemo(() =>
+    visibleSessionChildren({
+      children: children(),
+      fullyShown: host().isSessionChildrenFullyShown(session().key),
+      route: () => trackSidebarRouteSelection(host()),
+    }),
   );
   // Involvement failures surface on the nearest rendered row; a visible child owns its own.
   const branchLoadKeys = createMemo(() => {

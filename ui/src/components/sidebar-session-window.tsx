@@ -43,7 +43,7 @@ export function createSidebarSessionWindow(
     }
     const children = visibleSessionChildren({
       route: () => trackSidebarRouteSelection(host()),
-      session: row,
+      children: row.children,
       fullyShown: host().isSessionChildrenFullyShown(row.key),
     }).map(describe);
     const errors = (row.childLoadParentKeys ?? [row.key]).map(
