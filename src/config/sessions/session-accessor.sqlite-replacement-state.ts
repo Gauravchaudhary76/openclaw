@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { OpenClawAgentDatabase } from "../../state/openclaw-agent-db.js";
+import { decodePreparedTranscript } from "./prepared-transcript-codec.js";
 import { hasPendingSessionTranscriptArchives } from "./session-accessor.sqlite-archive-store-kernel.js";
 import { assertSessionCreationLabelAvailable } from "./session-accessor.sqlite-creation-read.js";
 import { sqliteSessionEntriesEqual } from "./session-accessor.sqlite-entry-equality.js";
@@ -94,11 +95,11 @@ export function commitSessionEntryReplacementsInDatabase(
   }
   beforeReplacements();
   if (input.preparedTranscript) {
-    const { sessionKey, sessionId, events } = input.preparedTranscript;
+    const { sessionKey, sessionId, encodedBlocks } = input.preparedTranscript;
     appendTranscriptEventsInTransaction(
       database,
       { agentId: database.agentId, path: database.path, sessionKey, sessionId },
-      events,
+      decodePreparedTranscript(encodedBlocks),
     );
   }
   const previous = new Map<string, SessionEntry>();

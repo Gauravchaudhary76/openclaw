@@ -12,6 +12,7 @@ import { supportsOpenClawAgentDatabaseExecution } from "../../state/openclaw-age
 import { cloneEnvWithPlatformSemantics } from "../config-env-vars.js";
 import { resolveStateDir } from "../state-dir.js";
 import { isInternalSessionEffectsKey } from "./internal-session-key.js";
+import { encodePreparedTranscript } from "./prepared-transcript-codec.js";
 import { withNativeSessionCommitContext } from "./session-accessor.sqlite-commit-context.js";
 import type {
   SessionEntryReplacementSnapshot,
@@ -503,7 +504,11 @@ async function applySqliteSessionEntryReplacementProjection<T, TReplacement>(
               consumePendingReset: params.consumePendingReset,
               ownerAssignment: params.ownerAssignment,
               labelClaim: params.labelClaim,
-              preparedTranscript: params.preparedTranscript,
+              preparedTranscript: params.preparedTranscript && {
+                sessionKey: params.preparedTranscript.sessionKey,
+                sessionId: params.preparedTranscript.sessionId,
+                encodedBlocks: encodePreparedTranscript(params.preparedTranscript.events),
+              },
               maintenance,
             };
             if (!useWorker) {
