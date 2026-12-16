@@ -153,6 +153,8 @@ export type ApplicationContext<TRouteId extends string = RouteId> = {
   readonly nativeChatDrafts: NativeChatDrafts;
   readonly nativeConversation?: NativeConversationBridge | null;
   readonly nativeDeviceSettings: NativeDeviceSettingsCapability | null;
+  /** Set by the native gateway reporter once its on-demand module starts. */
+  reportUnreadSessions?(sidebar: { readonly isConnected: boolean }): void;
   readonly nativeNotifications: NativeNotificationsCapability | null;
   readonly webPush: WebPushCapability;
   readonly chatSubmissions: ApplicationChatSubmissions;

@@ -272,7 +272,11 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     if (roster) {
       publishSidebarSessionList(this, { ...roster, agentId: null });
     }
-    if (!this.active || !this.inputs.navigationVisible || this.renderFrame !== undefined) {
+    if (!this.active) {
+      return;
+    }
+    this.context.reportUnreadSessions?.(this.inputs);
+    if (!this.inputs.navigationVisible || this.renderFrame !== undefined) {
       return;
     }
     const publish = () => {
@@ -315,6 +319,7 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     this.active = true;
     this.synchronize();
     this.synchronizePresentedSessions();
+    this.context.reportUnreadSessions?.(this.inputs);
     if (this.inputs.navigationVisible && this.inputs.shouldPublishSessionData()) {
       this.notify();
     }
