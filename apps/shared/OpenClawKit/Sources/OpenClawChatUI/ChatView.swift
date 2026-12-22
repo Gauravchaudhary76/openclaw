@@ -244,6 +244,14 @@ public struct OpenClawChatView: View {
     }
 }
 
+#if os(iOS)
+extension View {
+    fileprivate func erasedTranscriptType() -> AnyView {
+        AnyView(self)
+    }
+}
+#endif
+
 extension OpenClawChatView {
     private var inlineWidgetScope: ChatInlineWidgetScope {
         ChatInlineWidgetScope(
@@ -583,6 +591,7 @@ extension OpenClawChatView {
                 .environment(\.defaultMinListRowHeight, 0)
                 .environment(\.openClawCompletedMarkdownCache, self.completedMarkdown)
                 .environment(\.openClawReadingPosition, self.scroll.readingPosition)
+                .erasedTranscriptType()
                 .modifier(ChatWorkingLineExit(
                     self.showsWorkingIndicator,
                     answer: self.hasVisibleStreamingAssistantText))
