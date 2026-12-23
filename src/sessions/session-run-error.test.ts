@@ -93,11 +93,13 @@ it.each([
     "Error: OpenClaw timed out checking the worktree source after 30 seconds. Wait for disk activity to settle, then retry in this session.",
     "OpenClaw timed out checking the worktree source after 30 seconds.",
     "Wait for disk activity to settle, then retry in this session.",
+    ["retry"],
   ],
   [
     "Managed worktree source Git storage cannot be inspected safely. Repair its Git metadata before retrying.",
     "Managed worktree source Git storage cannot be inspected safely.",
     "Repair its Git metadata before retrying.",
+    ["retry"],
   ],
   [
     "managed worktree was removed: /synthetic/workspace-main",
@@ -109,30 +111,34 @@ it.each([
     "OpenClaw could not lock the managed worktree.",
     "Repair its Git metadata or create a new worktree before retrying.",
   ],
-] as const)("keeps exact sibling recovery for %s", async (error, title, description) => {
-  expect.hasAssertions();
-  vi.mocked(appendSessionTranscriptReport).mockImplementation(async (_target, report) => {
-    if (report.kind !== "custom") {
-      throw new Error("Expected a custom run-failure notice");
-    }
-    expect(report.selectReport(undefined)?.details).toHaveProperty("presentation", {
-      title,
-      description,
+] as const)(
+  "keeps exact sibling recovery for %s",
+  async (...[error, title, description, recoveries]) => {
+    expect.hasAssertions();
+    vi.mocked(appendSessionTranscriptReport).mockImplementation(async (_target, report) => {
+      if (report.kind !== "custom") {
+        throw new Error("Expected a custom run-failure notice");
+      }
+      expect(report.selectReport(undefined)?.details).toHaveProperty("presentation", {
+        title,
+        description,
+        ...(recoveries ? { recoveries } : {}),
+      });
+      return { ok: true, value: undefined };
     });
-    return { ok: true, value: undefined };
-  });
 
-  await recordGatewaySessionRunFailure({
-    target: {
-      agentId: "main",
-      storePath: "/synthetic/sessions.json",
-      sessionKey: "agent:main:host-guidance",
-      sessionId: "host-guidance",
-    },
-    runId: "failed-run",
-    error,
-  });
-});
+    await recordGatewaySessionRunFailure({
+      target: {
+        agentId: "main",
+        storePath: "/synthetic/sessions.json",
+        sessionKey: "agent:main:host-guidance",
+        sessionId: "host-guidance",
+      },
+      runId: "failed-run",
+      error,
+    });
+  },
+);
 
 it.each([
   ...[
