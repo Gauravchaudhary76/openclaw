@@ -18,6 +18,13 @@ private struct ChatBackButton: View {
     }
 }
 
+/// The plain style dims a disabled label, so the agent looked faded until a launch connected.
+private struct ChatIdentityButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 struct ChatProTab: View {
     @Environment(NodeAppModel.self) private var appModel
     @Environment(\.scenePhase) private var scenePhase
@@ -973,7 +980,7 @@ struct ChatProTab: View {
                         .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ChatIdentityButtonStyle())
             .disabled(self.viewModel == nil || self.childKey != nil || self.isGatewayTransitionPending ||
                 self.isAttachmentOwnerPinned && self.appModel.chatPresentation.ownerID != self.appModel
                 .chatViewModelOwnerID)
