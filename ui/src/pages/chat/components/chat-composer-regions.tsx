@@ -1,5 +1,6 @@
 import { createMemo, lazy, Show, untrack } from "solid-js";
 import { focusComposerInput } from "../../../lib/composer-input.ts";
+import { t } from "../../../lib/reactive/i18n.ts";
 import { projectPresentation } from "../../../lib/reactive/presentation.ts";
 import type { createChatComposerContext } from "./chat-composer-frame.ts";
 import type { ChatComposerProps } from "./chat-composer-types.ts";
@@ -32,10 +33,23 @@ export function ComposerQueue(view: { composer: ChatComposerProps; showAbortable
           canAbort={view.showAbortableUi}
           canRemoveServerQueued={canAct()}
           onQueueRetry={canAct() ? view.composer.onQueueRetry : undefined}
-          onQueueSteer={canAct() ? view.composer.onQueueSteer : undefined}
+          onQueueSteer={
+            view.composer.connected && view.composer.canSend
+              ? view.composer.onQueueSteer
+              : undefined
+          }
+          queueSteerBlockedReason={view.composer.submitDisabledReason ?? undefined}
           onQueueMove={view.composer.onQueueMove}
           pausedQueueIds={view.composer.pausedQueueIds}
-          onQueueResume={canAct() ? view.composer.onQueueResume : undefined}
+          onQueueResume={view.composer.onQueueResume}
+          queueResumeBlockedReason={
+            view.composer.canSend
+              ? undefined
+              : (view.composer.queueBlockedReason ??
+                view.composer.submitDisabledReason ??
+                view.composer.disabledReason ??
+                t("chat.queue.resumeUnavailable"))
+          }
           onQueueClear={view.composer.onQueueClear}
           queuedEdit={view.composer.queuedEdit}
           sendShortcut={view.composer.sendShortcut}

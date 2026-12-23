@@ -237,6 +237,8 @@ const catalog = {
       steerQueuedMessage: "Steer queued message",
       resume: "Resume",
       resumePaused: "Resume paused",
+      resumeAfterReview: "Review the provider’s findings to resume",
+      resumeUnavailable: "You can’t send messages in this session",
       clearPaused: "Clear paused",
       clearPausedQueue: "Clear paused messages",
       removeQueuedMessage: "Remove queued message",

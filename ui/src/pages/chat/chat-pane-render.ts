@@ -687,7 +687,8 @@ export class ChatPaneRuntime extends ChatPaneLayoutRender {
       onQueueRemove: state.removeQueuedMessage,
       onDiscardQueuedMessage: (id) => state.removeQueuedMessage(id, "discard"),
       pausedQueueIds: new Set(parkedChatQueueRows(state)),
-      onQueueResume: providerPaused ? undefined : () => resumeChatQueue(state),
+      onQueueResume: () => resumeChatQueue(state),
+      queueBlockedReason: providerPaused ? t("chat.queue.resumeAfterReview") : undefined,
       onQueueClear: () => clearChatQueue(state),
       onQueueRetry: providerPaused ? undefined : (id) => void state.retryQueuedChatMessage(id),
       onQueueSteer:

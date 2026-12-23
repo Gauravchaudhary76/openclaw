@@ -418,7 +418,7 @@
 }
 
 .chat-queue__clear:hover,
-.chat-queue__resume:hover {
+.chat-queue__resume:hover:not(:disabled) {
   color: var(--text);
 }
 

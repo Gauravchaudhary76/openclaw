@@ -38,9 +38,11 @@ type ChatQueueProps = {
   canRemoveServerQueued?: boolean;
   onQueueRetry?: (id: string) => void;
   onQueueSteer?: (id: string) => void;
+  queueSteerBlockedReason?: string;
   onQueueMove?: (id: string, targetId: string) => void;
   pausedQueueIds?: ReadonlySet<string>;
   onQueueResume?: () => void;
+  queueResumeBlockedReason?: string;
   onQueueClear?: () => void;
   queuedEdit?: ChatComposerProps["queuedEdit"];
   sendShortcut?: ChatComposerProps["sendShortcut"];
@@ -214,7 +216,7 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
               <span class="chat-queue__paused-copy">
                 <span class="chat-queue__paused-title">{globalState()!.label}</span>
                 <span class="chat-queue__paused-reason">
-                  {t("chat.queue.states.pausedByStopReason")}
+                  {props.queueResumeBlockedReason ?? t("chat.queue.states.pausedByStopReason")}
                 </span>
               </span>
               <span class="chat-queue__actions">
@@ -232,6 +234,8 @@ export function renderChatQueueSolid(props: ChatQueueProps) {
                   <button
                     class={["chat-queue__action", "chat-queue__resume"]}
                     type="button"
+                    disabled={Boolean(props.queueResumeBlockedReason)}
+                    title={props.queueResumeBlockedReason}
                     onClick={() => props.onQueueResume?.()}
                   >
                     <Icon name="play" />
@@ -403,11 +407,16 @@ function ChatQueueItem(rowProps: {
       ) ?? [],
       images()?.length,
     );
-  const renderDeliveryAction = (action: "retry" | "steer", disabled = false) => (
+  const renderDeliveryAction = (
+    action: "retry" | "steer",
+    disabled = false,
+    blockedReason?: string,
+  ) => (
     <button
       class={["chat-queue__action", `chat-queue__${action}`]}
       type="button"
-      disabled={disabled}
+      disabled={disabled || Boolean(blockedReason)}
+      title={blockedReason}
       aria-label={t(`chat.queue.${action}QueuedMessage`)}
       onClick={() =>
         action === "retry"
@@ -605,7 +614,7 @@ function ChatQueueItem(rowProps: {
             {paused() ? (
               <span class="chat-queue__state">{t("chat.queue.states.paused")}</span>
             ) : null}
-            {steered() && !canSteer() ? (
+            {steered() && !paused() && !canSteer() ? (
               <span class="chat-queue__badge chat-queue__badge--steered">
                 {t("chat.queue.steer")}
               </span>
@@ -632,7 +641,9 @@ function ChatQueueItem(rowProps: {
         {failed() && !editing() && rowProps.controls.onQueueRetry
           ? renderDeliveryAction("retry")
           : null}
-        {showsSteer() ? renderDeliveryAction("steer", !canSteer()) : null}
+        {showsSteer()
+          ? renderDeliveryAction("steer", !canSteer(), rowProps.controls.queueSteerBlockedReason)
+          : null}
         {editing() ? (
           <>
             {mentions()?.length ? (
