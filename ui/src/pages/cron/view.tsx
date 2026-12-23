@@ -24,6 +24,12 @@ export function CronView(props: CronProps) {
   const mode = () => (props.editingJob ? "job" : props.createOpen ? "create" : "overview");
   const canCreate = () => props.canCreate ?? props.canManage;
   const sidebarListsJobs = () => sectionListsItems("automations");
+  const disconnected = () => !props.connected && (props.jobs.length === 0 || props.unresolvedJob);
+  const knownEmpty = () =>
+    props.connected &&
+    props.jobsLoaded &&
+    !props.listError &&
+    !(props.jobs.length > 0 && sidebarListsJobs());
   return (
     <>
       {mode() === "overview" && props.unresolvedJob && props.connected && !props.listError ? (
@@ -47,14 +53,14 @@ export function CronView(props: CronProps) {
           <div class="cron-overview-empty">
             <PanelEmptyState
               icon={<Icon name="automations" />}
-              heading={
-                props.listError || (props.jobs.length > 0 && sidebarListsJobs())
-                  ? t("tabs.cron")
-                  : t("cron.list.emptyTitle")
+              heading={t(knownEmpty() ? "cron.list.emptyTitle" : "tabs.cron")}
+              description={
+                disconnected()
+                  ? t(`connection.${props.connectionStatus ?? "connecting"}`)
+                  : (props.listError ?? t("cron.list.emptyHint"))
               }
-              description={props.listError ?? t("cron.list.emptyHint")}
               action={
-                props.listError ? (
+                props.listError && !disconnected() ? (
                   <button type="button" class="btn btn--sm" onClick={() => void props.onRefresh()}>
                     {t("common.retry")}
                   </button>

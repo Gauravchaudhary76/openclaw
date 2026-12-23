@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, latest, onSettled, Show } from "solid-js";
 import type { CronCompactJob } from "../api/types.ts";
 import { pathForRoute } from "../app-route-paths.ts";
+import { gatewayPresentationScope } from "../app/gateway-presentation-scope.ts";
 import { readGatewayOperatorAccess } from "../app/operator-access.ts";
 import { registerCronEnglish } from "../i18n/locales/en-cron.ts";
 import { hasMissedCronDelivery } from "../lib/cron-status.ts";
@@ -11,6 +12,7 @@ import { isCronInventoryInvalidation } from "../lib/cron/inventory-connection.ts
 import { readCronInventory } from "../lib/cron/inventory.ts";
 import { formatUiError } from "../lib/format-error.ts";
 import { createCompactMsFormatter, createMsFormatter } from "../lib/format.ts";
+import { isGatewayAccessDeniedError } from "../lib/gateway-errors.ts";
 import { canCallGatewayMethod } from "../lib/gateway-methods.ts";
 import { handleContextMenuEvent } from "../lib/keyboard-shortcuts.ts";
 import { handleNavigationClick } from "../lib/navigation-click.ts";
@@ -69,6 +71,11 @@ function automationByline(job: CronCompactJob, group: SidebarGroup): string {
   return [delivery, next, cadence].filter(Boolean).join(" · ");
 }
 
+const loadedJobs = new WeakMap<
+  ReturnType<typeof gatewayPresentationScope>,
+  Map<string | null, CronCompactJob[]>
+>();
+
 export function createCronInventory(agentId: () => string | null = () => null) {
   const app = useApplication();
   const gateway = projectGateway(app.gateway);
@@ -82,17 +89,25 @@ export function createCronInventory(agentId: () => string | null = () => null) {
   );
   const visible = createDocumentVisibility();
   type Inventory = { jobs: CronCompactJob[]; error: string | null };
-  const inventory = createMemo(async (previous?: Inventory): Promise<Inventory> => {
+  const inventory = createMemo(async (): Promise<Inventory> => {
     revision();
     gateway.revision();
     const scope = agentId();
     const snapshot = app.gateway.snapshot;
+    const presentation = gatewayPresentationScope(app.gateway);
+    const retained = () => loadedJobs.get(presentation)?.get(scope) ?? [];
+    if (snapshot.phase !== "connected") {
+      return { jobs: retained(), error: null };
+    }
     if (!snapshot.client || !canCallGatewayMethod(snapshot, "cron.list", "operator.read")) {
+      loadedJobs.delete(presentation);
       return { jobs: [], error: null };
     }
     if (!visible()) {
-      return previous ?? { jobs: [], error: null };
+      return { jobs: retained(), error: null };
     }
+    const loaded = loadedJobs.get(presentation) ?? new Map<string | null, CronCompactJob[]>();
+    loadedJobs.set(presentation, loaded);
     const rows: CronCompactJob[] = [];
     let offset = 0;
     try {
@@ -108,15 +123,19 @@ export function createCronInventory(agentId: () => string | null = () => null) {
         });
         rows.push(...page.jobs);
         if (!page.hasMore || !page.nextOffset || page.nextOffset <= offset) {
+          loaded.set(scope, rows);
           return { jobs: rows, error: null };
         }
         offset = page.nextOffset;
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
-        return previous ?? { jobs: [], error: null };
+        return { jobs: retained(), error: null };
       }
-      return { jobs: [], error: formatUiError(error) };
+      if (isGatewayAccessDeniedError(error)) {
+        loadedJobs.delete(presentation);
+      }
+      return { jobs: retained(), error: formatUiError(error) };
     }
   });
   return { app, inventory, retry: () => setRevision((value) => value + 1) };
