@@ -341,6 +341,7 @@ export function prepareSessionWorkspace(params: {
           error,
           "Workspace preparation failed; check the repository and retry.",
         );
+        admission.activeRunAbort.entry.adapter.abortDiagnosticReason ??= "workspace-preparation";
         requestRpcSourceCancellation(admission.activeRunAbort.entry, preparationFailure);
       }
       const failure = preparationFailure ?? error;

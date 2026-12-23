@@ -1,6 +1,7 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { SELECTED_AUTH_PROFILE_UNAVAILABLE_PRESENTATION } from "../agents/failover/selected-auth-profile-copy.js";
 import { readTemporaryAuthorizationPresentation } from "../agents/failover/temporary-authorization-copy.js";
+import { worktreeSourceFailures } from "../agents/worktrees/source-inspection-failures.js";
 import { isSqliteLockError } from "../infra/sqlite-error-diagnostics.js";
 import { DEGENERATE_OUTPUT_ERROR_CODE } from "../llm/types.js";
 import { plainTextProviderRejection } from "../shared/provider-rejection-text.js";
@@ -21,6 +22,7 @@ import {
 import { SKILL_READ_RECOVERY_COPY } from "../skills/skill-read-error.js";
 
 const managedWorktreeRecovery = {
+  ...worktreeSourceFailures,
   bindingChanged: {
     title: "OpenClaw could not start this run because the managed worktree binding changed.",
     description: "Check the session's worktree before retrying.",
@@ -158,6 +160,14 @@ export function projectSessionRunFailurePresentation(params: {
 }
 
 export function renderManagedWorktreeFailureCopy(diagnostic: string): string | undefined {
+  const sourceFailure = diagnostic.replace(/^Error: /u, "");
+  if (
+    Object.values(worktreeSourceFailures).some(
+      (copy) => sourceFailure === formatRunFailurePresentationText(copy),
+    )
+  ) {
+    return sourceFailure;
+  }
   if (
     diagnostic === "Managed worktree binding changed." ||
     diagnostic === "Managed worktree binding source changed." ||

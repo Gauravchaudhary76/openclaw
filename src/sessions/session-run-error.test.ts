@@ -90,6 +90,16 @@ it.each([
     "Make sure it is still installed and any update has finished, open Skills, choose Refresh, and try again.",
   ],
   [
+    "Error: OpenClaw timed out checking the worktree source after 30 seconds. Wait for disk activity to settle, then retry in this session.",
+    "OpenClaw timed out checking the worktree source after 30 seconds.",
+    "Wait for disk activity to settle, then retry in this session.",
+  ],
+  [
+    "Managed worktree source Git storage cannot be inspected safely. Repair its Git metadata before retrying.",
+    "Managed worktree source Git storage cannot be inspected safely.",
+    "Repair its Git metadata before retrying.",
+  ],
+  [
     "managed worktree was removed: /synthetic/workspace-main",
     "The managed worktree was removed before this run could start.",
     "Select an available worktree or create a new one.",
