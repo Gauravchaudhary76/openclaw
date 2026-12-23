@@ -126,6 +126,16 @@ it("explains a removed active session worktree without a snapshot before prepari
     });
     const errorMessage = await terminal.promise;
     expect(errorMessage).toContain(refusal);
+    const history = await client.request<{ messages: unknown[] }>("chat.history", { sessionKey });
+    expect(history.messages.at(-1)).toMatchObject({
+      customType: "run-failed-before-reply",
+      openclawRunError: {
+        presentation: {
+          title: "This session's worktree was removed.",
+          description: expect.stringContaining("Restore workspace"),
+        },
+      },
+    });
     await expect(fs.access(created.worktree.path)).rejects.toMatchObject({ code: "ENOENT" });
     expect(preparation).not.toHaveBeenCalled();
     expect(loadSessionEntry(scope)?.lastInteractionAt).toBeGreaterThan(activity.lastInteractionAt);

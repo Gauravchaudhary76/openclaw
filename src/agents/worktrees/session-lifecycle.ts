@@ -1,7 +1,5 @@
-import { truncateWithMarker } from "@openclaw/normalization-core/utf16-slice";
 import { composeSessionSourceAssertion } from "../../config/sessions/session-source-authority.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
-import { SessionWorkStartInvalidatedError } from "../../config/sessions/work-start-error.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { emitSessionLifecycleEvent } from "../../sessions/session-lifecycle-events.js";
 import { captureAgentWorkspaceReadiness } from "../workspace-readiness.js";
@@ -13,6 +11,7 @@ import {
   observeMissingSessionWorktree,
   type SessionWorktreeRecoveryTarget,
 } from "./session-recovery.js";
+import { SessionWorktreeUnavailableError } from "./session-unavailable-error.js";
 import type { ManagedWorktreeRecord } from "./types.js";
 
 const log = createSubsystemLogger("agents/worktrees");
@@ -51,34 +50,6 @@ export function sessionWorktreeAvailability(
     return "removed-fresh";
   }
   return "unavailable";
-}
-
-class SessionWorktreeUnavailableError extends SessionWorkStartInvalidatedError {
-  constructor(
-    id: string,
-    label: string | undefined,
-    availability: Exclude<SessionWorktreeAvailability, "ready">,
-    storageUnavailable: boolean,
-  ) {
-    const session = label
-      ? `Session "${truncateWithMarker(label, 40, { marker: "…", reserve: 1, trimEnd: true })}": its`
-      : "This session's";
-    super(
-      storageUnavailable
-        ? `${session} worktree storage is temporarily unavailable. Reconnect or mount the original storage, then retry. The registered checkout is retained.`
-        : availability === "unavailable"
-          ? `${session} worktree was removed. OpenClaw can't restore it automatically. Ask an admin to recover the original workspace, or start a new session.`
-          : `${session} worktree was removed. Agents can't restore it. Its creator or an admin can open ${label ? "that" : "this"} session and choose Restore workspace (admins: Settings > Worktrees), or start a new session.`,
-    );
-    log.warn("Session worktree unavailable", {
-      worktreeId: id,
-      reason: storageUnavailable
-        ? "storage-unavailable"
-        : availability === "unavailable"
-          ? "unavailable"
-          : "restore-required",
-    });
-  }
 }
 
 export async function reconcileSessionWorktreeAvailability(
@@ -192,12 +163,13 @@ export async function resolveSessionWorktree(params: {
     if (observation.missing && worktree?.removedAt === undefined) {
       emitSessionLifecycleEvent({ sessionKey, reason: "workspace" });
     }
-    throw new SessionWorktreeUnavailableError(
-      binding.id,
-      params.label,
-      availability && availability !== "ready" ? availability : "unavailable",
-      observation.storageUnavailable === true,
-    );
+    const reason = observation.storageUnavailable
+      ? "storage-unavailable"
+      : availability === "removed-snapshot" || availability === "removed-fresh"
+        ? "restore-required"
+        : "unavailable";
+    log.warn("Session worktree unavailable", { worktreeId: binding.id, reason });
+    throw new SessionWorktreeUnavailableError(reason, params.label);
   }
   return { worktree, assertCurrent, context };
 }

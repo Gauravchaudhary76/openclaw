@@ -1,6 +1,7 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { SELECTED_AUTH_PROFILE_UNAVAILABLE_PRESENTATION } from "../agents/failover/selected-auth-profile-copy.js";
 import { readTemporaryAuthorizationPresentation } from "../agents/failover/temporary-authorization-copy.js";
+import { SESSION_WORKTREE_RECOVERY } from "../agents/worktrees/session-unavailable-error.js";
 import { isSqliteLockError } from "../infra/sqlite-error-diagnostics.js";
 import { DEGENERATE_OUTPUT_ERROR_CODE } from "../llm/types.js";
 import { plainTextProviderRejection } from "../shared/provider-rejection-text.js";
@@ -48,6 +49,7 @@ const hostRecoveryBySummary = new Map<string, RunFailurePresentation>([
   ...[
     SELECTED_AUTH_PROFILE_UNAVAILABLE_PRESENTATION,
     ...Object.values(managedWorktreeRecovery),
+    ...Object.values(SESSION_WORKTREE_RECOVERY),
     ...skillReadRecovery,
   ].map((copy) => [formatRunFailurePresentationText(copy), copy] as const),
   ...skillReadRecovery.map(

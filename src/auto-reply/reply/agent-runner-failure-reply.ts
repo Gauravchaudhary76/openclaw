@@ -60,6 +60,7 @@ import {
   shouldDeliverMissingReplyNotice,
   type ReplyExpectation,
 } from "../../agents/reply-completion.js";
+import { SessionWorktreeUnavailableError } from "../../agents/worktrees/session-unavailable-error.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import {
   collectErrorGraphCandidates,
@@ -251,6 +252,9 @@ export function buildExternalRunFailureReply(
 ): ExternalRunFailureReply {
   const message = typeof input === "string" ? input : input.message;
   const error = typeof input === "string" ? undefined : input.error;
+  if (error instanceof SessionWorktreeUnavailableError) {
+    return { text: error.notice, isGenericRunnerFailure: false };
+  }
   if (error instanceof TranscriptContinuationUnsupportedError) {
     const cause = renderSharedProviderFailureCopy({
       reason: describeFailoverError(error.cause).reason,
