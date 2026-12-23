@@ -77,6 +77,7 @@ import {
   type SessionFactsRead,
 } from "./session-sharing-preparation.js";
 import { prepareSessionSharingProfiles } from "./session-sharing-read.js";
+import { isSameSessionSharingSource } from "./session-sharing-source.js";
 import {
   resolveDirectSessionTargets,
   resolveSessionMutationTargets,
@@ -744,6 +745,10 @@ export async function resolveSessionMutationAuthorizationAsync({
                   const facts = retained.readCurrent(currentCfg);
                   if (
                     !facts.target ||
+                    !isSameSessionSharingSource(
+                      { readSource: facts.readSource, storePath: facts.target.storePath },
+                      { readSource: selected.readSource, storePath: facts.target.storePath },
+                    ) ||
                     facts.membership.size > 0 ||
                     facts.target.entry.delegatedOperatorSource
                   ) {
