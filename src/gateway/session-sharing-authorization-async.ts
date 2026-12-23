@@ -714,7 +714,12 @@ export async function resolveSessionMutationAuthorizationAsync({
         },
         ...(params.method === "chat.send"
           ? {
-              adoptConcurrentSessionCreation: async ({ sessionKey, agentId }) => {
+              adoptConcurrentSessionCreation: async ({
+                sessionKey,
+                agentId,
+                sessionId,
+                lifecycleRevision,
+              }) => {
                 const selected = findStorageTarget(sessionKey, agentId);
                 if (!active || !selected) {
                   throw sessionMutationTargetChanged(params.method, sessionKey);
@@ -752,7 +757,7 @@ export async function resolveSessionMutationAuthorizationAsync({
                 if (!authorization.adoptCreatedChatTarget) {
                   throw sessionMutationTargetChanged(params.method, sessionKey);
                 }
-                authorization.adoptCreatedChatTarget();
+                authorization.adoptCreatedChatTarget({ sessionId, lifecycleRevision });
               },
             }
           : {}),
