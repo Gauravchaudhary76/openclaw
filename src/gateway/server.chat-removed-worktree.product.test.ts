@@ -132,7 +132,7 @@ it("explains a removed active session worktree without a snapshot before prepari
       openclawRunError: {
         presentation: {
           title: "This session's worktree was removed.",
-          description: expect.stringContaining("Restore workspace"),
+          description: expect.stringContaining("creator or an admin can choose Restore workspace"),
         },
       },
     });

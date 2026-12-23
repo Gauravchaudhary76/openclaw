@@ -6,7 +6,7 @@ export const SESSION_WORKTREE_RECOVERY = {
   "restore-required": {
     title: "This session's worktree was removed.",
     description:
-      "Choose Restore workspace to recover saved work. If no snapshot is available, choose Restore fresh checkout or start a new session.",
+      "The session creator or an admin can choose Restore workspace, or Restore fresh checkout if there's no snapshot. You can also start a new session.",
   },
   unavailable: {
     title: "This session's worktree was removed.",
