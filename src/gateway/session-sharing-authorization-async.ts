@@ -719,6 +719,7 @@ export async function resolveSessionMutationAuthorizationAsync({
                 agentId,
                 sessionId,
                 lifecycleRevision,
+                assertAdoptedEntry,
               }) => {
                 const selected = findStorageTarget(sessionKey, agentId);
                 if (!active || !selected) {
@@ -757,7 +758,11 @@ export async function resolveSessionMutationAuthorizationAsync({
                 if (!authorization.adoptCreatedChatTarget) {
                   throw sessionMutationTargetChanged(params.method, sessionKey);
                 }
-                authorization.adoptCreatedChatTarget({ sessionId, lifecycleRevision });
+                authorization.adoptCreatedChatTarget({
+                  sessionId,
+                  lifecycleRevision,
+                  assertAdoptedEntry,
+                });
               },
             }
           : {}),
