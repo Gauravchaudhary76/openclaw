@@ -1,4 +1,5 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
+import { createMemo, onSettled } from "solid-js";
 import { classifySessionKind } from "../../../../../src/sessions/classify-session-kind.js";
 import {
   normalizeRoleForGrouping,
@@ -9,12 +10,14 @@ import {
   resolveMessageSender,
   sessionParticipantIdentityKey,
 } from "../../../lib/chat/sender-label.ts";
+import { projectCallbackOwner } from "../../../lib/reactive/callback-owner.ts";
 import {
   isSubagentSessionKey,
   isUiGlobalScopeConfigured,
   parseAgentSessionKey,
   resolveUiGlobalAliasAgentId,
 } from "../../../lib/sessions/session-key.ts";
+import { ChannelAccountsState } from "../../profile/channel-accounts-state.ts";
 import { getChatItemsGeneration, type buildCachedChatItems } from "../chat-thread.ts";
 import { hasForwardedSource } from "../chat-turn-boundary.ts";
 import { resolveChatDefaultAvatarPlacement } from "./chat-author-avatar.ts";
@@ -86,6 +89,58 @@ export function resolveTranscriptParticipants(
       );
       return { showOwnSenderName, replyPeople: [...sessionPeople].toSorted() };
     },
+  );
+}
+
+function isChannelMessage(message: unknown) {
+  const metadata = asOptionalRecord(asOptionalRecord(message)?.["__openclaw"]);
+  return asOptionalRecord(metadata?.senderIdentity)?.type === "observation";
+}
+
+export function createReplyLinkedSenders(props: () => ChatThreadProps) {
+  const source = createMemo(() => {
+    const thread = props();
+    const gateway = thread.applicationContext?.gateway;
+    if (!gateway || !thread.userId || !resolveTranscriptParticipants(thread).showOwnSenderName) {
+      return;
+    }
+    const session = thread.transcriptMetadata ?? thread.selectedSession;
+    const roster = session?.expandedParticipants ?? session?.participants;
+    const observed =
+      roster?.some(({ identity }) => identity.type === "observation") ||
+      thread.messages.some(isChannelMessage) ||
+      thread.pendingInputs?.some((input) => isChannelMessage(input.message));
+    return observed ? gateway : undefined;
+  });
+  const accounts = createMemo(() => {
+    const gateway = source();
+    if (!gateway) {
+      return;
+    }
+    const { owner, view } = projectCallbackOwner(
+      (publish) => new ChannelAccountsState(publish),
+      (state) => state,
+    );
+    onSettled(() => owner.observe(gateway));
+    return view;
+  });
+  return createMemo(() =>
+    accounts()
+      ?.read()
+      .linksFor(props().userId)
+      ?.flatMap(({ channelId, accountId, senderIds }) =>
+        senderIds.flatMap((id) =>
+          (["human", "unknown"] as const).map((senderKind) =>
+            sessionParticipantIdentityKey({
+              type: "observation",
+              pluginId: channelId,
+              accountId,
+              id,
+              senderKind,
+            }),
+          ),
+        ),
+      ),
   );
 }
 

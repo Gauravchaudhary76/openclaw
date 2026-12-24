@@ -1,10 +1,11 @@
+import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   GATEWAY_OWNER_PROFILE_ID,
   type UsersChannelIdentityParams,
   type UsersChannelIdentityResult,
 } from "../../../../packages/gateway-protocol/src/schema/users.ts";
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
-import type { ApplicationGatewaySnapshot } from "../../app/context.ts";
+import type { ApplicationGateway, ApplicationGatewaySnapshot } from "../../app/context.ts";
 import { hasOperatorSelfReadAccess } from "../../app/operator-access.ts";
 import { t } from "../../i18n/index.ts";
 import { formatUiError } from "../../lib/format-error.ts";
@@ -29,6 +30,30 @@ export class ChannelAccountsState {
   private sequence = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(readonly publish: () => void) {}
+  observe(gateway: ApplicationGateway) {
+    const stop = gateway.subscribe((snapshot) => this.sync(snapshot));
+    const stopEvents = gateway.subscribeEvents((event) => {
+      if (
+        event.event === "sessions.changed" &&
+        asOptionalRecord(event.payload)?.reason === "profile-identity" &&
+        this.available &&
+        !this.busy
+      ) {
+        void this.load();
+      }
+    });
+    this.sync(gateway.snapshot);
+    return () => {
+      stop();
+      stopEvents();
+      this.dispose();
+    };
+  }
+  linksFor(profileId: string | null | undefined) {
+    return this.available && !this.error && this.profileId === profileId
+      ? this.accounts
+      : undefined;
+  }
   sync(snapshot: ApplicationGatewaySnapshot) {
     const profileId = snapshot.selfUser?.id ?? null;
     const connectionId = snapshot.hello?.server?.connId ?? null;

@@ -25,6 +25,7 @@ export type ChatThreadDisplayProps = {
   runWorking?: boolean;
   replyPeople?: readonly string[];
   replyLocalPerson?: string;
+  replyLinkedSenders?: readonly string[];
 };
 
 export function groupChatDisplayItems(
@@ -74,7 +75,13 @@ export function groupChatDisplayItems(
   }
   const grouped = groupMessages(
     projected,
-    { items: complete, people: props.replyPeople, localPerson: props.replyLocalPerson, facts },
+    {
+      items: complete,
+      people: props.replyPeople,
+      localPerson: props.replyLocalPerson,
+      linkedSenders: props.replyLinkedSenders,
+      facts,
+    },
     props.showReasoning ? props.reasoning : undefined,
     props.showReasoning,
   );
