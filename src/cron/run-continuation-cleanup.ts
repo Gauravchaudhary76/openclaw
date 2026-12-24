@@ -3,8 +3,10 @@ import { assertSubagentReadContext } from "../agents/subagents/registry/subagent
 import { getRuntimeConfig } from "../config/config.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import { deleteSessionEntryLifecycle } from "../config/sessions/session-accessor.js";
+import { collectSessionAncestors } from "../config/sessions/session-entry-read-maintenance.js";
 import { readSessionEntriesFromStoreInWorker } from "../config/sessions/session-entry-read-runtime.js";
 import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js";
+import { watchSessionAncestry } from "../config/sessions/session-registry-maintenance.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import { getAgentEventLifecycleGeneration } from "../infra/agent-events.js";
 import { loadPendingSessionDeliveries } from "../infra/session-delivery-queue-storage.js";
@@ -99,11 +101,23 @@ export async function removeCronRunContinuationSessionIfIdle(
       if (descendants.hasUnsettled(sessionKey)) {
         return;
       }
+      using ancestry = watchSessionAncestry();
+      const parents = await collectSessionAncestors({
+        agentId,
+        storePath,
+        env: context.environment,
+        assertCurrent,
+        candidates: [{ sessionKey, entry: original }],
+      });
+      if (parents.has(sessionKey)) {
+        return;
+      }
       await deleteSessionEntryLifecycle({
         agentId,
         env: context.environment,
         commitGuard: () => {
           assertCurrent();
+          ancestry.assertCurrent();
           if (
             descendants.hasUnsettled(sessionKey) ||
             hasPendingGeneratedMediaTaskForSessionKey(sessionKey)

@@ -9,8 +9,10 @@ import {
   type SessionEntryLifecycleRemoval,
   type SessionEntrySummary,
 } from "./session-accessor.js";
-import { listSessionChildEntriesReadOnly } from "./session-entry-children-read.js";
-import { withSessionRegistryEntriesInWorker } from "./session-entry-read-maintenance.js";
+import {
+  collectSessionAncestors,
+  withSessionRegistryEntriesInWorker,
+} from "./session-entry-read-maintenance.js";
 import { resolveSqliteTargetFromSessionStorePath } from "./session-sqlite-target.js";
 import { collectActiveSessionWorkAdmissionKeys } from "./store-maintenance-preserve.js";
 import { pruneStaleEntries, shouldPreserveMaintenanceEntry } from "./store-maintenance.js";
@@ -37,10 +39,34 @@ type SessionRegistryMaintenanceStoreOptions = SessionStoreTarget & {
   assertCurrent?: () => void;
 };
 
+export function watchSessionAncestry() {
+  let changed = false;
+  const unsubscribe = sessionChanges.subscribeFacts((change) => {
+    if (
+      sessionChangeScopeAffectsStoredRows(change) &&
+      ("all" in change ||
+        change.factsInvalidated === true ||
+        change.facts?.kind === "entry" ||
+        change.facts?.kind === "replacement" ||
+        change.facts?.kind === "removed")
+    ) {
+      changed = true;
+    }
+  });
+  return {
+    [Symbol.dispose]: unsubscribe,
+    assertCurrent() {
+      if (changed) {
+        throw new SessionAncestryChangedError();
+      }
+    },
+  };
+}
+
 async function pruneSessionRegistryStore(
   params: SessionRegistryMaintenanceStoreOptions & { store: Record<string, SessionEntry> },
 ) {
-  const { store, storePath, agentId } = params;
+  const { store, storePath } = params;
   const preserveKeys =
     collectActiveSessionWorkAdmissionKeys({ storePath, store }) ?? new Set<string>();
   let preservedRunning = 0;
@@ -58,39 +84,12 @@ async function pruneSessionRegistryStore(
     onPruned: ({ key, entry }) => candidates.push({ sessionKey: key, entry }),
     preserveKeys,
   });
-  const pending = candidates.map(({ sessionKey }) => sessionKey);
-  const seen = new Set(pending);
-  const parents = new Map<string, string>();
-  for (let offset = 0; offset < pending.length;) {
-    const keys = pending.slice(offset, offset + 32);
-    offset += keys.length;
-    for (const target of params.childStores ?? [{ agentId, storePath }]) {
-      const children = await listSessionChildEntriesReadOnly(
-        { ...target, sessionKey: "", projection: "list" },
-        keys,
-      );
-      params.assertCurrent?.();
-      for (const { sessionKey, entry } of [...candidates, ...children]) {
-        const parent = entry.spawnedBy;
-        if (!parent || !keys.includes(parent)) {
-          continue;
-        }
-        parents.set(sessionKey, parent);
-        if (entry.archivedAt === undefined) {
-          preserveKeys.add(parent);
-        } else if (!seen.has(sessionKey)) {
-          seen.add(sessionKey);
-          pending.push(sessionKey);
-        }
-      }
-    }
-  }
-  for (const key of preserveKeys) {
-    const parent = parents.get(key);
-    if (parent) {
-      preserveKeys.add(parent);
-    }
-  }
+  await collectSessionAncestors({
+    ...params,
+    candidates,
+    preserveKeys,
+    childStores: params.childStores ?? [{ agentId: params.agentId, storePath }],
+  });
   const removals: SessionEntryLifecycleRemoval[] = [];
   for (const { sessionKey, entry } of candidates) {
     if (preserveKeys.has(sessionKey)) {
@@ -130,63 +129,42 @@ export async function runSessionRegistryMaintenanceForStore(
   if (sqliteTarget.path && !fs.existsSync(sqliteTarget.path)) {
     return summary;
   }
-  let rowRevision = 0;
-  const unsubscribe = sessionChanges.subscribeFacts((change) => {
-    if (
-      sessionChangeScopeAffectsStoredRows(change) &&
-      ("all" in change ||
-        change.factsInvalidated === true ||
-        change.facts?.kind === "entry" ||
-        change.facts?.kind === "replacement" ||
-        change.facts?.kind === "removed")
-    ) {
-      rowRevision += 1;
-    }
-  });
-  try {
-    await withSessionRegistryEntriesInWorker(
-      { agentId, storePath },
-      async (entries, assertReaderCurrent) => {
-        const assertCurrent = () => {
-          params.assertCurrent?.();
-          assertReaderCurrent();
-        };
+  await withSessionRegistryEntriesInWorker(
+    { agentId, storePath },
+    async (entries, assertReaderCurrent) => {
+      const assertCurrent = () => {
+        params.assertCurrent?.();
+        assertReaderCurrent();
+      };
+      assertCurrent();
+      const store = Object.fromEntries(entries.map(({ sessionKey, entry }) => [sessionKey, entry]));
+      using ancestry = watchSessionAncestry();
+      const planned = await pruneSessionRegistryStore({ ...params, store, assertCurrent });
+      const { removals, preservedRunning } = planned;
+      let { pruned, nextSweepAtMs } = planned;
+      if (params.apply && removals.length > 0) {
+        const mutation = await applySessionEntryLifecycleMutation({
+          agentId,
+          storePath,
+          removals,
+          skipMaintenance: true,
+          commitGuard() {
+            assertCurrent();
+            ancestry.assertCurrent();
+          },
+        });
         assertCurrent();
-        const store = Object.fromEntries(
-          entries.map(({ sessionKey, entry }) => [sessionKey, entry]),
-        );
-        const revision = rowRevision;
-        const planned = await pruneSessionRegistryStore({ ...params, store, assertCurrent });
-        const { removals, preservedRunning } = planned;
-        let { pruned, nextSweepAtMs } = planned;
-        if (params.apply && removals.length > 0) {
-          const mutation = await applySessionEntryLifecycleMutation({
-            agentId,
-            storePath,
-            removals,
-            skipMaintenance: true,
-            commitGuard() {
-              assertCurrent();
-              if (rowRevision !== revision) {
-                throw new SessionAncestryChangedError();
-              }
-            },
-          });
-          assertCurrent();
-          if (mutation.removedEntries !== pruned) {
-            nextSweepAtMs = Date.now() + 60_000;
-          }
-          pruned = mutation.removedEntries;
+        if (mutation.removedEntries !== pruned) {
+          nextSweepAtMs = Date.now() + 60_000;
         }
-        summary.preservedRunning += preservedRunning;
-        summary.pruned += pruned;
-        if (nextSweepAtMs !== null) {
-          summary.nextSweepAtMs = Math.min(summary.nextSweepAtMs ?? Infinity, nextSweepAtMs);
-        }
-      },
-    );
-    return summary;
-  } finally {
-    unsubscribe();
-  }
+        pruned = mutation.removedEntries;
+      }
+      summary.preservedRunning += preservedRunning;
+      summary.pruned += pruned;
+      if (nextSweepAtMs !== null) {
+        summary.nextSweepAtMs = Math.min(summary.nextSweepAtMs ?? Infinity, nextSweepAtMs);
+      }
+    },
+  );
+  return summary;
 }

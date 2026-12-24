@@ -11,6 +11,7 @@ import {
 } from "../config/sessions/session-accessor.js";
 import { readExpiredCronRunEntriesInWorker } from "../config/sessions/session-entry-read-maintenance.js";
 import { readSessionEntriesFromStoreInWorker } from "../config/sessions/session-entry-read-runtime.js";
+import { watchSessionAncestry } from "../config/sessions/session-registry-maintenance.js";
 import type { CronConfig } from "../config/types.cron.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.js";
@@ -192,6 +193,7 @@ export async function sweepCronRunSessions(params: {
     const cutoff = now - retentionMs;
     let pendingMediaSessionKeys: Set<string> | undefined;
     const removals: SessionEntryLifecycleRemoval[] = [];
+    using ancestry = watchSessionAncestry();
     const { entries: expiredEntries, nextCronRunUpdatedAt } =
       await readExpiredCronRunEntriesInWorker({
         agentId: params.agentId,
@@ -243,6 +245,7 @@ export async function sweepCronRunSessions(params: {
         removals,
         commitGuard: () => {
           assertCurrent();
+          ancestry.assertCurrent();
           for (const removal of removals) {
             if (
               removal.expectedEntry?.cronRunContinuation &&

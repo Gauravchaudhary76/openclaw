@@ -343,6 +343,24 @@ describe("sweepCronRunSessions", () => {
     expect(readSessionEntries(storePath)).toEqual({});
   });
 
+  it("keeps expired run parents until their last open descendant closes", async () => {
+    const parentKey = "agent:main:cron:job1:run:parent";
+    const childKey = "agent:main:dashboard:archived";
+    const leafKey = "agent:main:dashboard:leaf";
+    const leaf = { sessionId: "leaf", updatedAt: now, spawnedBy: childKey };
+    await seedSessionEntries(storePath, {
+      [parentKey]: continuation("parent"),
+      [childKey]: { sessionId: "child", updatedAt: now, archivedAt: now, spawnedBy: parentKey },
+      [leafKey]: leaf,
+      "agent:main:cron:job1:run:sibling": expiredRun("sibling"),
+    });
+    await expectSweep(now, 1);
+    expect(readSessionEntries(storePath)[parentKey]?.sessionId).toBe("parent");
+    await writeEntry(leafKey, { ...leaf, archivedAt: now });
+    await expectSweep(now + 5 * 60_000, 1);
+    expect(readSessionEntries(storePath)[parentKey]).toBeUndefined();
+  });
+
   it("retains a continuation when a child is admitted after retention selection", async () => {
     const sessionKey = "agent:main:cron:job1:run:late-child-parent";
     const writerKey = "agent:main:main";

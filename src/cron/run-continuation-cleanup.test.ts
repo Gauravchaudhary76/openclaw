@@ -49,6 +49,22 @@ async function seedContinuation() {
 const withContinuation = (run: (context: QueueContext) => Promise<void>) =>
   withOpenClawTestState({ scenario: "minimal" }, async () => run(await seedContinuation()));
 
+it("keeps the exact run while an open child still refers to it after settlement", () =>
+  withContinuation(async (context) => {
+    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {} } } });
+    const child = { agentId: "research", sessionKey: "agent:research:dashboard:worker" };
+    await upsertSessionEntryCore(child, {
+      sessionId: "worker",
+      updatedAt: 1,
+      spawnedBy: exact.sessionKey,
+    });
+    await removeIdle(exact.sessionKey, undefined, context);
+    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
+    await upsertSessionEntryCore(child, { archivedAt: Date.now() });
+    await removeIdle(exact.sessionKey, undefined, context);
+    expect(loadSessionEntry(exact)).toBeUndefined();
+  }));
+
 it("does not grant a private navigation reference authority over exact continuation cleanup", () =>
   withContinuation(async (context) => {
     const profile = ensureProfileForEmail("continuation@pins.test");
