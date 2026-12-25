@@ -536,6 +536,30 @@ describe("older-page prepend reuse", () => {
     ]);
   });
 
+  it("refreshes a retained continuation when the original question loads", () => {
+    const entry = (id: string, seq: number, role: string, meta: object) =>
+      message(id, role, seq, id, { __openclaw: { id, seq, ...meta } });
+    const ask = entry("ask", 1, "user", { senderId: "alice", idempotencyKey: "build:user" });
+    const history = [
+      entry("started", 2, "assistant", { runId: "build" }),
+      entry("resumed", 3, "assistant", { runId: "check", continuation: { source: "exec" } }),
+      ...Array.from({ length: 6 }, (_, i) =>
+        entry(`prompt-${i}`, 4 + i, "user", {
+          senderId: i % 2 ? "bob" : "carol",
+          idempotencyKey: `next-${i}:user`,
+        }),
+      ),
+      entry("verified", 10, "assistant", { runId: "check" }),
+    ];
+    const source = (pane: string, rows: unknown[]) => {
+      const last = build(pane, rows, {}).at(-1);
+      return last?.kind === "group" ? last.replyToMessage?.message : undefined;
+    };
+    expect(source("resumed-page", history)).not.toBe(ask);
+    expect(source("fresh-page", [ask, ...history])).toBe(ask);
+    expect(source("resumed-page", [ask, ...history])).toBe(ask);
+  });
+
   it("builds only an older page and its seam turns", () => {
     resetChatThreadState();
     const corpus = createPrependCorpus(3_000);

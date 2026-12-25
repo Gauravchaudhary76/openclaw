@@ -165,22 +165,16 @@ export function prependOlderChatItems(
     ) ||
     facts.indexedDividers.some((message) => !headMessages.has(message)) ||
     (pageFacts.people?.size ?? 0) >= 2 !== (facts.people?.size ?? 0) >= 2 ||
-    [...(pageFacts.currentReplies ?? [])].some(
+    [...(pageFacts.lastReplyByPromptRun?.keys() ?? [])].some(
       (runId) =>
         count(facts.prompts, runId) !== count(seamFacts.prompts, runId) &&
         count(pageFacts.prompts, runId) < 2,
     ) ||
-    [...(facts.currentReplies ?? [])].some(
-      (runId) =>
+    [...(facts.lastReplyByPromptRun ?? [])].some(
+      ([runId, lastReply]) =>
         count(pageFacts.prompts, runId) !== count(seamFacts.prompts, runId) &&
         count(facts.prompts, runId) < 2 &&
-        (!seamFacts.currentReplies?.has(runId) ||
-          retainedItems.some(
-            (item, index) =>
-              index >= turn.index &&
-              (item.kind === "group" || item.kind === "stream") &&
-              item.runId === runId,
-          )),
+        !headMessages.has(lastReply),
     ) ||
     (archived !== undefined &&
       [...head, ...retainedItems.slice(0, turn.index)].some((item) => item.key === archived))
@@ -218,9 +212,9 @@ export function prependOlderChatItems(
       ],
       people: pageFacts.people,
       prompts,
-      currentReplies: new Set([
-        ...(facts.currentReplies ?? []),
-        ...(pageFacts.currentReplies ?? []),
+      lastReplyByPromptRun: new Map([
+        ...(pageFacts.lastReplyByPromptRun ?? []),
+        ...(facts.lastReplyByPromptRun ?? []),
       ]),
     },
   };

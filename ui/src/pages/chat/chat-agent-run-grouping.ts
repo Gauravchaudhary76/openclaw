@@ -312,7 +312,8 @@ export function coalesceAgentRunFrames(
       resuming &&
       !candidateRunId &&
       ((item.kind === "stream-run" && !candidateBoundaryId) ||
-        (item.kind === "group" && item.role === "assistant"))
+        (item.kind === "group" && item.role === "assistant") ||
+        partContinuation(item))
     ) {
       addPart(item);
       continue;
