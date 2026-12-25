@@ -513,6 +513,9 @@ const ownerParticipant: ContextSession = {
   owner,
   participants: [{ identity: { id: "alice", type: "profile" }, label: "Alice" }],
 };
+const ordinary = (runId: string) => turn("a4", "assistant", "At noon", { runId });
+const started = turn("a3", "assistant", "Started", { runId: "run-a" });
+const announcement = ordinary("announce:done");
 it.each<ReplyContext>([
   [
     "adjacent unlinked WhatsApp and owner",
@@ -533,12 +536,7 @@ it.each<ReplyContext>([
     ],
     [],
   ],
-  [
-    "missing run prompt",
-    [prompt, turn("a4", "assistant", "At noon", { runId: "run-b" })],
-    [],
-    outsideParticipant,
-  ],
+  ["missing run prompt", [prompt, ordinary("run-b")], [], outsideParticipant],
   ...[
     turn("p3", "user", "Which room?", { ...bob, idempotencyKey: "run-b:user" }),
     turn("p3", "user", "Any update?"),
@@ -549,10 +547,11 @@ it.each<ReplyContext>([
     },
   ].map((middle): ReplyContext => [
     `intervening ${middle.content}`,
-    [prompt, middle, turn("a4", "assistant", "At noon", { runId: "run-a" })],
+    [prompt, middle, ordinary("run-a")],
     ["Alice"],
     outsideParticipant,
   ]),
+  ["later announcement", [prompt, started, announcement], ["Alice"], outsideParticipant],
   ["owned run", [prompt, unrelated, linkedAnswer], ["Alice"]],
   ["1:1 current prompt", [prompt, linkedAnswer], []],
   ["1:1 older prompt", [prompt, olderPrompt, linkedAnswer], ["Alice"]],

@@ -262,7 +262,7 @@ export function groupPreparedChatMessages(
     states[index] = next;
   }
   let previousMessageId: string | undefined;
-  let directPromptKey: string | undefined;
+  let directAnswer: { promptKey: string; runId?: string } | undefined;
   for (const [index, item] of result.entries()) {
     const { sender, message, turnSource } = states[index]!;
     if (item.kind === "group" || item.kind === "stream") {
@@ -286,7 +286,7 @@ export function groupPreparedChatMessages(
         item.messages.some((source) => assistantMessageIsDeliveredSend(source.message))
       ) {
         if (item.role !== "tool") {
-          directPromptKey = undefined;
+          directAnswer = undefined;
         }
         continue;
       }
@@ -330,12 +330,16 @@ export function groupPreparedChatMessages(
       }
       const author = prompt ? normalizeMessage(prompt.message).sender : sender;
       const source = prompt ?? message;
-      if (!source || !author || source.key === directPromptKey) {
+      if (
+        !source ||
+        !author ||
+        (source.key === directAnswer?.promptKey && runId === directAnswer.runId)
+      ) {
         continue;
       }
-      directPromptKey =
+      directAnswer =
         (persistedMessageEntryId(source.message) ?? source.key) === item.replyPreviousMessageId
-          ? source.key
+          ? { promptKey: source.key, runId }
           : undefined;
       item.replyToMessage = source;
       item.replyToSender = author;
