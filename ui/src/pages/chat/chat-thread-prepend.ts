@@ -66,6 +66,7 @@ export function prependOlderChatItems(
   const added = input.messages.length - retained.length;
   if (
     !facts.history ||
+    facts.hasResumedReplies ||
     added <= 0 ||
     !isIdleTranscript(input) ||
     retained.some((message, index) => message !== input.messages[added + index])
@@ -155,6 +156,7 @@ export function prependOlderChatItems(
         !sameSeamItem(item, after[start + index]!, same) ||
         !sameSeamItem(retainedItems[turn.index + index]!, item, same),
     ) ||
+    pageFacts.hasResumedReplies ||
     pageFacts.modelBefore !== seamFacts.modelBefore ||
     pageFacts.fallbackBefore !== seamFacts.fallbackBefore ||
     [...(pageFacts.completionIds ?? [])].some(
@@ -173,9 +175,8 @@ export function prependOlderChatItems(
     [...(facts.lastReplyByPromptRun ?? [])].some(
       ([runId, lastReply]) =>
         !headMessages.has(lastReply) &&
-        (pageFacts.resumedRuns?.get(runId) !== seamFacts.resumedRuns?.get(runId) ||
-          (count(pageFacts.prompts, runId) !== count(seamFacts.prompts, runId) &&
-            count(facts.prompts, runId) < 2)),
+        count(pageFacts.prompts, runId) !== count(seamFacts.prompts, runId) &&
+        count(facts.prompts, runId) < 2,
     ) ||
     (archived !== undefined &&
       [...head, ...retainedItems.slice(0, turn.index)].some((item) => item.key === archived))

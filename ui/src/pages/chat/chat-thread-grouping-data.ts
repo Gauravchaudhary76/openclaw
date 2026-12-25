@@ -27,7 +27,6 @@ import {
   isInterSessionMessage,
   messageStartsProjectedTurnBoundary,
   readAutomationRun,
-  readProjectedContinuation,
 } from "./chat-turn-boundary.ts";
 import { persistedSteerTargetRunId } from "./stream-causal-boundary.ts";
 import type { ChatReasoning } from "./tool-stream-contract.ts";
@@ -48,7 +47,7 @@ type ReplyState = {
 };
 
 export type ReplyAttributionContext = {
-  history?: readonly Extract<ChatItem, { kind: "message" }>[];
+  resumedRuns?: ReadonlyMap<string, string | null>;
   items?: ChatItem[];
   people?: readonly string[];
   localPerson?: string;
@@ -59,7 +58,7 @@ export type ReplyAttributionFacts = {
   people?: ReadonlySet<string>;
   prompts?: ReadonlyMap<string, number>;
   lastReplyByPromptRun?: ReadonlyMap<string, unknown>;
-  resumedRuns?: ReadonlyMap<string, string | null>;
+  hasResumedReplies?: boolean;
 };
 
 const groupedSegments = new WeakMap<
@@ -167,29 +166,6 @@ function groupChatItems(
   return result;
 }
 
-function resolveResumedRuns(history: NonNullable<ReplyAttributionContext["history"]>) {
-  const origins = new Map<string, string | null>();
-  let previousRun: string | undefined;
-  let resuming = false;
-  for (const item of history) {
-    if (chatItemStartsUserTurn(item)) {
-      previousRun = undefined;
-      resuming = false;
-      continue;
-    }
-    resuming ||= Boolean(readProjectedContinuation(item.message));
-    const runId = transcriptRunId(item.message);
-    if (runId) {
-      if (resuming && previousRun !== runId && !origins.has(runId)) {
-        origins.set(runId, previousRun ?? null);
-      }
-      previousRun = origins.get(runId) ?? runId;
-      resuming = false;
-    }
-  }
-  return origins;
-}
-
 export function groupPreparedChatMessages(
   items: ChatItem[],
   preparation: GroupingPreparation,
@@ -212,18 +188,14 @@ export function groupPreparedChatMessages(
   const context = replyContext.items
     ? groupChatItems(replyContext.items, preparation, visibleReasoning, undefined, showReasoning)
     : result;
-  const { people: sessionPeople, localPerson } = replyContext;
+  const { people: sessionPeople, localPerson, resumedRuns } = replyContext;
   const people = new Set(sessionPeople);
   const untypedSenders: SenderIdentity[] = [];
   const runPrompts = new Map<string, MessageGroup["messages"][number] | null>();
   const promptCounts = new Map<string, number>();
   const stateBefore = new Map<string, ReplyState>();
-  let resumedRuns: ReplyAttributionFacts["resumedRuns"];
   let state: ReplyState = {};
   for (const item of context) {
-    if (item.kind === "notice" && item.handoffBoundary && replyContext.history) {
-      resumedRuns ??= resolveResumedRuns(replyContext.history);
-    }
     if (chatItemStartsUserTurn(item) && !(item.kind === "group" && item.role === "user")) {
       state = {};
     }
@@ -279,7 +251,7 @@ export function groupPreparedChatMessages(
       people,
       prompts: promptCounts,
       lastReplyByPromptRun,
-      resumedRuns,
+      hasResumedReplies: Boolean(resumedRuns?.size),
     });
   }
 
@@ -352,11 +324,7 @@ export function groupPreparedChatMessages(
         item.runId && !runPrompts.has(item.runId) ? resumedRuns?.get(item.runId) : undefined;
       const runId = origin ?? item.runId;
       if (item.kind === "group" && item.runId) {
-        const last = item.messages.at(-1)?.message;
-        lastReplyByPromptRun.set(item.runId, last);
-        if (runId && item.runId !== runId) {
-          lastReplyByPromptRun.set(runId, last);
-        }
+        lastReplyByPromptRun.set(item.runId, item.messages.at(-1)?.message);
       }
       const steer = turnSource && persistedSteerTargetRunId(turnSource.message);
       const prompt = runId && steer !== runId ? runPrompts.get(runId) : undefined;

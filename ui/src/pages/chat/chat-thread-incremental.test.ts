@@ -563,6 +563,33 @@ describe("older-page prepend reuse", () => {
     }
   });
 
+  it("drops a retained wake link when an older page reveals competing work", () => {
+    const entry = (id: string, seq: number, role: string, meta: object) =>
+      message(id, role, seq, id, { __openclaw: { id, seq, ...meta } });
+    const earlier = [
+      entry("build", 1, "user", { senderId: "alice", idempotencyKey: "build:user" }),
+      entry("building", 2, "assistant", { runId: "build" }),
+    ];
+    const review = entry("review", 9, "user", { senderId: "bob", idempotencyKey: "review:user" });
+    const recent = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        entry(`prompt-${i}`, 3 + i, "user", { senderId: i % 2 ? "bob" : "carol" }),
+      ),
+      review,
+      entry("reviewing", 10, "assistant", { runId: "review" }),
+      entry("resumed", 11, "assistant", { runId: "check", continuation: { source: "exec" } }),
+      entry("extra", 12, "user", { senderId: "carol" }),
+      entry("verified", 13, "assistant", { runId: "check" }),
+    ];
+    const source = (pane: string, rows: unknown[]) => {
+      const last = build(pane, rows, {}).at(-1);
+      return last?.kind === "group" ? last.replyToMessage?.message : undefined;
+    };
+    expect(source("wake-page", recent)).toBe(review);
+    expect(source("wake-page", [...earlier, ...recent])).toBeUndefined();
+    expect(source("wake-full", [...earlier, ...recent])).toBeUndefined();
+  });
+
   it("builds only an older page and its seam turns", () => {
     resetChatThreadState();
     const corpus = createPrependCorpus(3_000);

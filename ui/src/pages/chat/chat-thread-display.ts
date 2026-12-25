@@ -1,14 +1,17 @@
 import { messageSubagentCompletions } from "../../../../src/shared/subagent-completion.js";
 import type { ChatItem, MessageGroup } from "../../lib/chat/chat-types.ts";
 import type { SlashCommandDef } from "../../lib/chat/commands.ts";
+import { hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import { projectRunFailureStreaks } from "./chat-run-failure-streaks.ts";
 import { projectSessionsYieldItems } from "./chat-sessions-yield.ts";
 import { projectSubagentCompletions } from "./chat-subagent-completions.ts";
 import type { ChatItemsFacts } from "./chat-thread-facts.ts";
 import { groupMessages } from "./chat-thread-grouping.ts";
 import { timestampAfterVisibleItems } from "./chat-thread-items.ts";
+import { transcriptRunId } from "./chat-thread-run-identity.ts";
 import { coalesceToolActivityMessages } from "./chat-tool-activity-coalesce.ts";
 import type { TranscriptSearchQuery } from "./chat-transcript-query.ts";
+import { chatItemStartsUserTurn, readProjectedContinuation } from "./chat-turn-boundary.ts";
 import type { ChatReasoning } from "./tool-stream-contract.ts";
 
 export type ChatThreadDisplayProps = {
@@ -27,13 +30,45 @@ export type ChatThreadDisplayProps = {
   replyLocalPerson?: string;
 };
 
+type TranscriptHistory = readonly Extract<ChatItem, { kind: "message" }>[];
+
+function resolveResumedRuns(history: TranscriptHistory) {
+  const origins = new Map<string, string | null>();
+  const pending = new Set<string>();
+  let current: string | undefined;
+  let resuming = false;
+  for (const item of history) {
+    if (chatItemStartsUserTurn(item)) {
+      current = undefined;
+      resuming = false;
+      continue;
+    }
+    resuming ||= Boolean(readProjectedContinuation(item.message));
+    const runId = transcriptRunId(item.message);
+    if (!runId) {
+      continue;
+    }
+    if (resuming && current !== runId && !origins.has(runId)) {
+      origins.set(runId, current && pending.size === 1 && pending.has(current) ? current : null);
+    }
+    resuming = false;
+    current = origins.get(runId) ?? runId;
+    if (hasTerminalRunOutcome(item.message, runId)) {
+      pending.delete(current);
+    } else {
+      pending.add(current);
+    }
+  }
+  return origins;
+}
+
 export function groupChatDisplayItems(
   props: ChatThreadDisplayProps,
   sourceItems: ChatItem[],
   hidden?: ReadonlySet<string>,
   facts?: ChatItemsFacts,
   streamOnset?: Extract<ChatItem, { kind: "stream" }>,
-  history?: readonly Extract<ChatItem, { kind: "message" }>[],
+  history?: TranscriptHistory,
 ): Array<ChatItem | MessageGroup> {
   const projectYields = (source: ChatItem[], complete?: ChatItem[]) =>
     projectSessionsYieldItems(source, props.showToolCalls, complete);
@@ -77,7 +112,11 @@ export function groupChatDisplayItems(
     projected,
     {
       items: complete,
-      history,
+      resumedRuns:
+        history &&
+        (complete ?? projected).some((item) => item.kind === "notice" && item.handoffBoundary)
+          ? resolveResumedRuns(history)
+          : undefined,
       people: props.replyPeople,
       localPerson: props.replyLocalPerson,
       facts,

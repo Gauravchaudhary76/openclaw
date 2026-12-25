@@ -420,7 +420,7 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
-it.each(["keyed", "unkeyed", "later unnamed message"])(
+it.each(["keyed", "unkeyed", "later unnamed message", "answered"])(
   "does not link an exec continuation to an intervening prompt (%s)",
   async (mode) => {
     const messages = [
@@ -432,6 +432,7 @@ it.each(["keyed", "unkeyed", "later unnamed message"])(
         "Review?",
         mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
       ),
+      ...(mode === "answered" ? [turn("b4", "assistant", "Reviewed", { runId: "review" })] : []),
       turn("a5", "assistant", "Checking", {
         runId: "check",
         turnBoundary: true,
