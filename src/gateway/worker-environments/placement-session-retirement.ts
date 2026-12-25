@@ -34,7 +34,6 @@ type PlacementSessionRetirementDeps = {
   forceDestroyEnvironment: (
     environmentId: string,
     onCleanupError?: (error: unknown) => void,
-    authorize?: () => void,
   ) => Promise<unknown>;
   createSessionEvidenceResolver: (
     placements: readonly WorkerSessionPlacementIdentity[],
@@ -93,7 +92,10 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       unregisterPreservation();
     };
   };
-  const retireCurrent = async (placement: WorkerSessionPlacementRecord): Promise<boolean> => {
+  const retireCurrent = async (
+    placement: WorkerSessionPlacementRecord,
+    reason: "absent" | "retained-cron",
+  ): Promise<boolean> => {
     if (placement.turnClaim) {
       return false;
     }
@@ -116,65 +118,12 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       expectedState: placement.state,
       expectedGeneration: placement.generation,
     });
-    if (placement.state === "requested") {
+    if (reason === "absent" && placement.state === "requested") {
       deps.warn(
         `Retired ownerless worker placement ${placement.sessionId} because its authoritative session is absent (${placement.state}@${placement.generation})`,
       );
     }
     return true;
-  };
-
-  const retirePlacement = async (
-    placement: WorkerSessionPlacementIdentity,
-    signal?: AbortSignal,
-    prepared?: WorkerSessionPlacementRecord,
-    assertIdle?: () => void,
-  ): Promise<boolean> => {
-    let current = prepared ?? (await deps.placements.getAsync(placement.sessionId));
-    assertIdle?.();
-    signal?.throwIfAborted();
-    if (!current) {
-      return true;
-    }
-    try {
-      if (await retireCurrent(current)) {
-        return true;
-      }
-    } catch {
-      return false;
-    }
-
-    signal?.throwIfAborted();
-    const environmentId = current.environmentId;
-    if (!environmentId) {
-      return false;
-    }
-    try {
-      await deps.forceDestroyEnvironment(
-        environmentId,
-        (error) => {
-          deps.warn(
-            `Worker placement orphan cleanup deferred for ${current?.sessionId ?? placement.sessionId}: ${String(error)}`,
-          );
-        },
-        ...(assertIdle ? ([assertIdle] as const) : []),
-      );
-    } catch (error) {
-      deps.warn(
-        `Worker placement orphan teardown failed for ${current.sessionId}: ${String(error)}`,
-      );
-      return false;
-    }
-
-    current = await deps.placements.getAsync(placement.sessionId);
-    if (!current) {
-      return true;
-    }
-    try {
-      return await retireCurrent(current);
-    } catch {
-      return false;
-    }
   };
 
   const reconcilePlacement = async (
@@ -210,28 +159,17 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
               return true;
             }
             if (
-              current.turnClaim ||
               facts.pendingResult ||
               facts.move ||
-              current.state === "provisioning" ||
               current.sessionKey !== placement.sessionKey ||
               current.agentId !== placement.agentId
             ) {
               return false;
             }
-            return await retirePlacement(placement, signal, current, () => {
-              signal?.throwIfAborted();
-              facts.assertCurrent();
-              if (
-                current.environmentId &&
-                deps.environments
-                  .get(current.environmentId)
-                  ?.attachedSessionIds.some((id) => id !== current.sessionId)
-              ) {
-                throw new Error("Cron worker still hosts another session");
-              }
-              assertIdle();
-            });
+            signal?.throwIfAborted();
+            facts.assertCurrent();
+            assertIdle();
+            return await retireCurrent(current, evidence.kind);
           } finally {
             facts.release();
           }
@@ -243,7 +181,46 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       return evidence === "current";
     }
 
-    return retirePlacement(placement, signal);
+    let current = await deps.placements.getAsync(placement.sessionId);
+    signal?.throwIfAborted();
+    if (!current) {
+      return true;
+    }
+    try {
+      if (await retireCurrent(current, "absent")) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+
+    signal?.throwIfAborted();
+    const environmentId = current.environmentId;
+    if (!environmentId) {
+      return false;
+    }
+    try {
+      await deps.forceDestroyEnvironment(environmentId, (error) => {
+        deps.warn(
+          `Worker placement orphan cleanup deferred for ${current?.sessionId ?? placement.sessionId}: ${String(error)}`,
+        );
+      });
+    } catch (error) {
+      deps.warn(
+        `Worker placement orphan teardown failed for ${current.sessionId}: ${String(error)}`,
+      );
+      return false;
+    }
+
+    current = await deps.placements.getAsync(placement.sessionId);
+    if (!current) {
+      return true;
+    }
+    try {
+      return await retireCurrent(current, "absent");
+    } catch {
+      return false;
+    }
   };
 
   const reconcile = async (signal?: AbortSignal): Promise<void> => {

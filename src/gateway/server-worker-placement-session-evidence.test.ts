@@ -46,12 +46,16 @@ import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths
 import { withEnvAsync } from "../test-utils/env.js";
 import { observeMainThreadFs } from "../test-utils/main-thread-fs-spies.test-support.js";
 import { observeMainThreadSql } from "../test-utils/main-thread-sql-spies.test-support.js";
+import { createDesktopSessionRegistry } from "./desktop/session-registry.js";
 import { createWorkerPlacementSessionEvidenceResolver as createResolver } from "./server-worker-placement-session-evidence.js";
 import * as sessionStoreKey from "./session-store-key.js";
+import { REQUEST } from "./worker-environments/placement-dispatch-test-fixtures.js";
+import { createHarness } from "./worker-environments/placement-dispatch-test-harness.js";
 import type { WorkerSessionPlacementRecord } from "./worker-environments/placement-record.js";
 import { createPlacementSessionRetirement } from "./worker-environments/placement-session-retirement.js";
 import { createWorkerSessionPlacementStore } from "./worker-environments/placement-store.js";
 import { localPlacement as createLocalPlacement } from "./worker-environments/placement-suite.test-support.js";
+import { createWorkerWorkspaceOperationCoordinator } from "./worker-environments/workspace-operation-coordinator.js";
 
 const tempDirs = createTempDirTracker();
 afterEach(async () => {
@@ -146,6 +150,78 @@ describe("worker placement session evidence", () => {
           expect(statements.textBytes.fallback, JSON.stringify(statements)).toBeLessThan(16_384);
         } finally {
           statements.restore();
+        }
+      }),
+  );
+
+  it.each([false, true])(
+    "leaves an attached retained cron worker to idle reclaim (workspace busy: %s)",
+    (busy) =>
+      withEvidenceState(async (stateDir) => {
+        setRuntimeConfigSnapshot({});
+        const run = { ...REQUEST, sessionKey: `agent:main:cron:job:run:${REQUEST.sessionId}` };
+        await writeSession(run, {
+          cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+        });
+        const database = openOpenClawStateDatabase();
+        const placements = createWorkerSessionPlacementStore({ database, now: () => 1000 });
+        const workspaceOperations = createWorkerWorkspaceOperationCoordinator();
+        const harness = await createHarness(database, placements, {
+          workspaceOperations,
+          workspacePath: stateDir,
+        });
+        const active = await harness.service.dispatch(run);
+        expect(await resolvePlacementEvidence(active)).toMatchObject({
+          kind: "retained-cron",
+          sessionKey: run.sessionKey,
+        });
+        const desktop = createDesktopSessionRegistry();
+        await desktop.activate({
+          sourceKey: active.environmentId,
+          ownerEpoch: active.activeOwnerEpoch,
+        });
+        const gate = createEnteredGate();
+        const holding = busy ? workspaceOperations.run(active.environmentId, gate.wait) : undefined;
+        if (holding) {
+          await gate.entered;
+        }
+        const attempted = Promise.withResolvers<void>();
+        const destroy = vi.fn(
+          (...args: Parameters<typeof harness.service.forceDestroyEnvironment>) => {
+            attempted.resolve();
+            return harness.service.forceDestroyEnvironment(...args);
+          },
+        );
+        const retirement = createPlacementSessionRetirement({
+          placements,
+          environments: harness.environments,
+          forceDestroyEnvironment: destroy,
+          createSessionEvidenceResolver: createResolver,
+          reportChanges: (operation) => operation(),
+          warn: vi.fn(),
+        });
+        const abort = new AbortController();
+        const reconciling = retirement.reconcile(abort.signal);
+        try {
+          if (busy) {
+            await Promise.race([attempted.promise, reconciling]);
+            abort.abort();
+            expect(
+              await Promise.race([
+                reconciling.then(() => "settled"),
+                new Promise<string>((resolve) => {
+                  setImmediate(() => resolve("blocked"));
+                }),
+              ]),
+            ).toBe("settled");
+          }
+          await reconciling;
+          expect(destroy).not.toHaveBeenCalled();
+          expect((await placements.getAsync(run.sessionId))?.state).toBe("active");
+        } finally {
+          gate.release();
+          await Promise.all([holding, reconciling]);
+          await desktop.stopAll();
         }
       }),
   );
