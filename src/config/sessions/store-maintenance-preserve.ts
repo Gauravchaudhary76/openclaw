@@ -231,7 +231,7 @@ export async function prepareCronParentPreservation(
           scope.inventory?.targets ??
           (scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : []),
         ancestry,
-        assertCurrent: ancestry.assertCurrent,
+        assertCurrent: () => ancestry.assertCurrent(),
       },
       async ({ readAncestors, deletedAgents, assertCurrent }) => {
         if (deletedAgents.has(scope.agentId)) {
