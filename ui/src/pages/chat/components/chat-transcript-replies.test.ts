@@ -478,28 +478,30 @@ it.each([
   "older page missing",
   "partial with launch",
   "MCP then shell",
+  "polled MCP",
 ])("does not link an exec continuation to an intervening prompt (%s)", async (mode) => {
+  const mcp = mode === "MCP then shell" || mode === "polled MCP";
   const partial = mode === "older page missing" || mode === "partial with launch";
   const messages = [
     ...(partial ? [] : [keyedPrompt("build")]),
     ...(mode === "queued" || partial
       ? []
       : [turn("a3", "assistant", "Building", { runId: "build" })]),
-    ...(mode === "completed before interruption" || mode === "MCP then shell"
+    ...(mode === "completed before interruption" || mcp
       ? [
           {
             ...turn(
               "job",
               "toolResult",
-              mode === "MCP then shell"
+              mcp
                 ? "The MCP server is still working on this call; it now runs in the background as session remote-1."
                 : "Started",
               { runId: "build" },
               3.2,
             ),
-            toolName: mode === "MCP then shell" ? "mcp__shared__build" : "exec",
+            toolName: mcp ? "mcp__shared__build" : "exec",
             toolCallId: "job",
-            details: mode === "MCP then shell" ? undefined : { status: "running" },
+            details: mcp ? undefined : { status: "running" },
           },
           {
             ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 3.5),
@@ -513,7 +515,29 @@ it.each([
       "Review?",
       mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
     ),
-    ...(mode === "partial with launch" || mode === "MCP then shell"
+    ...(mode === "polled MCP"
+      ? [
+          {
+            ...turn("poll-call", "assistant", "", { runId: "review" }, 4.02),
+            stopReason: "toolUse",
+            content: [
+              {
+                type: "toolCall",
+                id: "poll",
+                name: "process",
+                arguments: { action: "poll", sessionId: "remote-1" },
+              },
+            ],
+          },
+          {
+            ...turn("poll-result", "toolResult", "Done", { runId: "review" }, 4.05),
+            toolName: "process",
+            toolCallId: "poll",
+            details: { exitCode: 0 },
+          },
+        ]
+      : []),
+    ...(mode === "partial with launch" || mcp
       ? [
           {
             ...turn("visible", "toolResult", "Started", { runId: "review" }, 4.1),
@@ -531,10 +555,7 @@ it.each([
           ),
         )
       : []),
-    ...(mode === "queued" ||
-    partial ||
-    mode === "MCP then shell" ||
-    mode === "completed before interruption"
+    ...(mode === "queued" || partial || mcp || mode === "completed before interruption"
       ? [
           {
             ...turn("prior", "assistant", "Reviewed", { runId: "review" }, 4.5),
@@ -588,12 +609,14 @@ it.each([
   "sandbox",
   "sandbox failure",
   "polled",
+  "signal",
   "unkeyed final",
   "retired MCP",
 ] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
   const keyed = mode !== "unkeyed";
   const sandbox = mode === "sandbox" || mode === "sandbox failure";
-  const prior = mode === "prior command" || mode === "prior wake" || mode === "polled" || sandbox;
+  const polled = mode === "polled" || mode === "signal";
+  const prior = mode === "prior command" || mode === "prior wake" || polled || sandbox;
   const hidden =
     mode === "hidden" ||
     mode === "answered" ||
@@ -642,7 +665,7 @@ it.each([
               ...turn(
                 "result",
                 "toolResult",
-                mode === "polled" ? "Command still running (session earlier-1, pid 22)." : "Done",
+                polled ? "Command still running (session earlier-1, pid 22)." : "Done",
                 { runId: "earlier" },
                 1.2,
               ),
@@ -658,9 +681,9 @@ it.each([
                       toolName: "exec",
                     },
                   ).details
-                : { status: mode === "prior wake" || mode === "polled" ? "running" : "completed" },
+                : { status: mode === "prior wake" || polled ? "running" : "completed" },
             },
-            ...(mode === "polled"
+            ...(polled
               ? [
                   {
                     ...turn("poll-call", "assistant", "", { runId: "earlier" }, 1.23),
@@ -675,11 +698,21 @@ it.each([
                     ],
                   },
                   {
-                    ...turn("poll-result", "toolResult", "Done", { runId: "earlier" }, 1.25),
+                    ...turn(
+                      "poll-result",
+                      "toolResult",
+                      mode === "signal"
+                        ? "(no new output)\n\nProcess exited with signal SIGKILL."
+                        : "Done",
+                      { runId: "earlier" },
+                      1.25,
+                    ),
                     toolName: "process",
                     toolCallId: "poll",
                     details: projectToolResultDetails(
-                      { status: "completed", sessionId: "earlier-1", exitCode: 0 },
+                      mode === "signal"
+                        ? { status: "failed", sessionId: "earlier-1", exitSignal: "SIGKILL" }
+                        : { status: "completed", sessionId: "earlier-1", exitCode: 0 },
                       1024,
                       { toolName: "process" },
                     ).details,

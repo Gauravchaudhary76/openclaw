@@ -81,7 +81,13 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
           }
           const session = polls.get(pollKey);
           const launch = session && sessions.get(session);
-          if (launch && tool.exitCode !== undefined) {
+          if (
+            launch &&
+            (tool.exitCode !== undefined ||
+              tool.outputText?.match(
+                /(?:^|\n\n)Process (?:exited with signal (?:SIG[A-Z0-9]+|\d+)|stopped by request \(signal (?:SIG[A-Z0-9]+|\d+)\))\.(?: Cleanup failed; use process log for details\.)?(?:\n\nThe command was terminated, but [^\n]+)?$/u,
+              ))
+          ) {
             const calls = launches.get(launch.origin);
             calls?.delete(launch.call);
             if (!calls?.size) {
@@ -113,9 +119,8 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
           calls.add(key);
           const session =
             details?.sessionId ??
-            mcp ??
             tool.outputText?.match(/^Command still running \(session ([^,\s]+), pid /m)?.[1];
-          if (typeof session === "string") {
+          if (tool.name === "exec" && typeof session === "string") {
             sessions.set(session, { origin, call: key });
           }
         }
