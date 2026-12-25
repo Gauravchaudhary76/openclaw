@@ -45,7 +45,11 @@ function resolveResumedRuns(history: TranscriptHistory) {
   let resuming = false;
   for (const item of history) {
     if (chatItemStartsUserTurn(item)) {
-      turnRun = pending.size === 0 ? userTurnRunId(item.message) : null;
+      const prompt = userTurnRunId(item.message);
+      turnRun = pending.size === 0 ? prompt : null;
+      if (prompt) {
+        pending.add(prompt);
+      }
       current = undefined;
       resuming = false;
       continue;
@@ -56,8 +60,10 @@ function resolveResumedRuns(history: TranscriptHistory) {
     resuming ||= Boolean(readProjectedContinuation(item.message));
     const runId = transcriptRunId(item.message);
     if (!runId) {
-      if (current && hasTerminalRunOutcome(item.message, current)) {
-        pending.delete(current);
+      const candidate = current ?? turnRun;
+      if (candidate && hasTerminalRunOutcome(item.message, candidate)) {
+        pending.delete(candidate);
+        turnRun = null;
         current = undefined;
       }
       continue;
