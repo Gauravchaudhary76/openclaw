@@ -613,7 +613,6 @@ export function readSessionStoreTargetInventory(
         resolveAllAgentSessionStoreTargetsSync(config, {
           ...options,
           fixedStoreAgentIds: new Set(request.agentIds),
-          requireComplete: request.requireComplete,
         });
       } else {
         dedupeSessionStoreTargetsBySqliteTarget(

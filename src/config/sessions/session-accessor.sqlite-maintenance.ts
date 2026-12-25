@@ -60,10 +60,6 @@ import {
   refreshSessionMaintenanceStatisticsInWorker,
 } from "./session-maintenance-finalization.js";
 import type { SessionMaintenancePreservationSnapshot } from "./store-maintenance-preserve-snapshot.types.js";
-import {
-  type CleanupSessionInventory,
-  prepareCronParentPreservation,
-} from "./store-maintenance-preserve.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
   normalizeResolvedMaintenanceConfigInput,
@@ -326,8 +322,6 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   plans: readonly SessionEntryMaintenancePlan[],
   options: {
     deletedEntriesBeforeMaintenance?: number;
-    capPreserveKeys?: Set<string>;
-    inventory?: CleanupSessionInventory;
     isCurrent?: () => boolean;
     retainedExecution?: OpenClawAgentDatabaseExecution;
     readCustody?: AgentDatabaseRequestExecutionSource["readCustody"];
@@ -361,37 +355,8 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   if (!isCurrent()) {
     return emptyResult();
   }
-  const planned = plans.flatMap((plan) => plan.entryRemovals);
-  using parents = await prepareCronParentPreservation(
-    {
-      agentId: scope.agentId,
-      storePath: scope.ownerStorePath ?? scope.path,
-      env: scope.env,
-      inventory: options.inventory,
-    },
-    planned,
-    plans.flatMap((plan) => plan.cronAlternatives ?? []),
-  );
-  if (parents?.keys.size && options.capPreserveKeys) {
-    for (const plan of plans) {
-      if (
-        plan.capOverflow &&
-        plan.entryRemovals.some(({ sessionKey }) => parents.keys.has(sessionKey)) &&
-        plan.entryRemovals.filter(({ sessionKey }) => !parents.keys.has(sessionKey)).length <
-          plan.capOverflow
-      ) {
-        for (const key of parents.keys) {
-          options.capPreserveKeys.add(key);
-        }
-      }
-    }
-  }
-  const entryRemovals = parents
-    ? planned.filter(({ sessionKey }) => !parents.keys.has(sessionKey))
-    : planned;
-  const stateDeletePlans = plans
-    .flatMap((plan) => plan.stateDeletePlans)
-    .filter((plan) => !plan.snapshot.sessionKey || !parents?.keys.has(plan.snapshot.sessionKey));
+  const entryRemovals = plans.flatMap((plan) => plan.entryRemovals);
+  const stateDeletePlans = plans.flatMap((plan) => plan.stateDeletePlans);
   const warn = (
     message: string,
     error: unknown,
@@ -459,7 +424,6 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
                 ...memory.authority,
                 assertCurrent() {
                   memory.authority.assertCurrent();
-                  parents?.assertCurrent();
                   assertDeletionCurrent();
                 },
               },
@@ -581,7 +545,6 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
         async (assertCurrent) => {
           const assertCommitAllowed = () => {
             options.retainedExecution?.assertCurrent();
-            parents?.assertCurrent();
             assertCurrent();
             if (!isCurrent()) {
               throw new Error("SQLite automatic maintenance owner retired");

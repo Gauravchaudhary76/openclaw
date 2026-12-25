@@ -4,13 +4,12 @@ import { engineIndexHint } from "../../infra/database-engine/index-hint.js";
 import { jsonNativeFieldsValid, jsonPickObject } from "../../infra/database-engine/json-values.js";
 import { iterateSqliteQuerySync, sqliteStringSet } from "../../infra/kysely-sync.js";
 import { isPostgresSqlConnection } from "../../infra/sql-connection.js";
-import { parseCronRunScopeSuffix } from "../../sessions/session-key-utils.js";
 import type { OpenClawAgentDatabase } from "../../state/openclaw-agent-db.js";
 import { getSessionKysely } from "./session-accessor.sqlite-scope.js";
 import { parseSessionEntryJson } from "./session-accessor.sqlite-status.js";
 import { normalizeStoreSessionKey } from "./store-entry.js";
 import { getSessionMaintenanceActivityAt } from "./store-maintenance-activity.js";
-import { CRON_CAP_BATCH_SIZE, shouldPreserveMaintenanceEntry } from "./store-maintenance.js";
+import { shouldPreserveMaintenanceEntry } from "./store-maintenance.js";
 import type { SessionEntry } from "./types.js";
 
 const maintenanceFields = [
@@ -198,7 +197,6 @@ export function readSessionMaintenanceCapCandidates(params: {
     activityAt: number;
   }> = [];
   let durableNoCandidates = true;
-  let limit = params.overflow;
   for (const row of iterateSqliteQuerySync(
     params.database.db,
     db
@@ -219,18 +217,12 @@ export function readSessionMaintenanceCapCandidates(params: {
   )) {
     const worst = selected.at(-1);
     if (
-      selected.length === limit &&
+      selected.length === params.overflow &&
       worst &&
       (row.updated_at > worst.activityAt ||
         (row.updated_at === worst.activityAt && Buffer.compare(row.key_bytes, worst.keyBytes) <= 0))
     ) {
-      if (
-        limit >= CRON_CAP_BATCH_SIZE ||
-        !selected.some(({ key }) => parseCronRunScopeSuffix(key).runId)
-      ) {
-        break;
-      }
-      limit = CRON_CAP_BATCH_SIZE;
+      break;
     }
     if (params.excludedKeys.has(row.session_key)) {
       continue;
@@ -277,9 +269,9 @@ export function readSessionMaintenanceCapCandidates(params: {
         left = middle + 1;
       }
     }
-    if (left < limit) {
+    if (left < params.overflow) {
       selected.splice(left, 0, candidate);
-      if (selected.length > limit) {
+      if (selected.length > params.overflow) {
         selected.pop();
       }
     }

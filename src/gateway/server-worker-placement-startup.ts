@@ -340,7 +340,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
     })(...args);
   };
   const placementIdleSweep = createWorkerPlacementIdleSweep({
-    isWorkspaceBusy: workspaceOperations.isBusy,
     hasDesktopSession: params.hasDesktopSession,
     placements: params.placements,
     environments: params.environments,
@@ -355,7 +354,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
     loadSessionRuntime: loadWorkerPlacementSessionRuntimeModule,
   });
   const sessionRetirement = createPlacementSessionRetirement({
-    reclaimRetainedCron: placementIdleSweep.reclaimRetainedCron,
     placements: params.placements,
     environments: params.environments,
     forceDestroyEnvironment: dispatchService.forceDestroyEnvironment,

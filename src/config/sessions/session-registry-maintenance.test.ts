@@ -223,19 +223,6 @@ it("defers cleanup when a live child is created after the ancestry read", async 
   expect((await maintain(scope.storePath)).pruned).toBe(0);
 });
 
-it("prunes expired cron rows while another conversation is written", async () => {
-  const { scope, read } = await cronCase("unrelated-write");
-  spyRemoval().mockImplementationOnce(async (params) => {
-    await replaceSessionEntry(
-      { storePath: scope.storePath, sessionKey: "agent:main:dashboard:other" },
-      staleEntry("other", { spawnedBy: "agent:main:dashboard:other-parent" }),
-    );
-    return applyRemoval(params);
-  });
-  expect(await maintain(scope.storePath)).toEqual({ ...emptySummary, pruned: 1 });
-  expect(read()).toBeUndefined();
-});
-
 it("prunes expired cron rows despite unrelated metadata-only publications", async () => {
   const { scope, read } = await cronCase("unrelated-metadata");
   spyRemoval().mockImplementationOnce((params) => {

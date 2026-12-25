@@ -646,7 +646,7 @@ export function createWorkerPlacementDispatchService(options: WorkerPlacementDis
         beforeDrain?.(pendingOperations?.currentPlacement());
         assertGatewayRecoverySource();
       },
-      { assertCurrent: beforeDrain?.assertCurrent, retainedCron: beforeDrain?.retainedCron },
+      { assertCurrent: beforeDrain?.assertCurrent },
     );
     return await options.runReclaimPreparation({
       ...request,

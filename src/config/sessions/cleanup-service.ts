@@ -34,10 +34,7 @@ import {
 } from "./session-history-eviction.js";
 import { resolveSqliteTargetFromSessionStorePath } from "./session-sqlite-target.js";
 import { planSessionEntryMaintenance } from "./store-maintenance-plan.js";
-import {
-  collectSessionMaintenancePreserveKeysForStore,
-  prepareCronParentPreservation,
-} from "./store-maintenance-preserve.js";
+import { collectSessionMaintenancePreserveKeysForStore } from "./store-maintenance-preserve.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
   countUnarchivedSessionEntries,
@@ -219,8 +216,6 @@ function addEntryArtifactPathsToSet(params: {
 async function previewStoreCleanup(params: {
   cfg: OpenClawConfig;
   target: SessionStoreTarget;
-  targets: readonly SessionStoreTarget[];
-  changesByStore: Map<string, Map<string, "archived" | "removed">>;
   maintenance: ResolvedSessionMaintenanceConfig;
   mode: ResolvedSessionMaintenanceConfig["mode"];
   dryRun: boolean;
@@ -228,9 +223,6 @@ async function previewStoreCleanup(params: {
   fixDmScope?: boolean;
   snapshot: SessionCleanupReadResult;
 }) {
-  const changes = new Map<string, "archived" | "removed">();
-  const sqlitePath = resolveCleanupSqlitePath(params.target);
-  params.changesByStore.set(sqlitePath, changes);
   const beforeStore = params.snapshot.store;
   const previewStore = structuredClone(beforeStore);
   const staleKeys = new Set<string>();
@@ -243,7 +235,6 @@ async function previewStoreCleanup(params: {
   const dmScopeRetiredKeys = new Set<string>();
   for (const { sessionKey } of params.snapshot.missing) {
     missingKeys.add(sessionKey);
-    changes.set(sessionKey, "removed");
     delete previewStore[sessionKey];
   }
   const missing = missingKeys.size;
@@ -256,7 +247,6 @@ async function previewStoreCleanup(params: {
           activeKey: params.activeKey,
           onRetired: (key) => {
             dmScopeRetiredKeys.add(key);
-            changes.set(key, "removed");
           },
         })
       : 0;
@@ -265,83 +255,37 @@ async function previewStoreCleanup(params: {
     store: previewStore,
     baseKeys: [params.activeKey],
   });
-  const preserveKeys = protection.keys ?? new Set<string>();
-  const cronAlternatives: string[] = [];
-  const plan = () =>
-    planSessionEntryMaintenance({
-      maintenance: params.maintenance,
-      initialUnarchivedCount: countUnarchivedSessionEntries(previewStore),
-      cronAlternatives,
-      forceMaintenance: true,
-      readPreserveKeys: () => preserveKeys,
-      deferArchiving: protection.deferArchiving,
-      log: false,
-      readAgeCandidates: () => previewStore,
-      readCapCandidates: () => ({ store: previewStore, maxEntries: params.maintenance.maxEntries }),
-      onRemoved: ({ key }, reason) => {
-        const keys =
-          reason === "model-run-pruned"
-            ? modelRunPrunedKeys
-            : reason === "pruned"
-              ? staleKeys
-              : cappedKeys;
-        keys.add(key);
-      },
-      onArchived: ({ key }, phase) => {
-        changes.set(key, "archived");
-        const keys =
-          phase === "dashboard"
-            ? archivedKeys
-            : phase === "age"
-              ? ageArchivedKeys
-              : capArchivedKeys;
-        keys.add(key);
-      },
-    });
-  plan();
-  while (true) {
-    using parents = await prepareCronParentPreservation(
-      {
-        ...params.target,
-        inventory: {
-          cfg: params.cfg,
-          targets: params.targets,
-          childPreview: (target) => params.changesByStore.get(resolveCleanupSqlitePath(target)),
-        },
-      },
-      [...staleKeys, ...cappedKeys].map((sessionKey) => ({
-        sessionKey,
-        expectedEntry: beforeStore[sessionKey],
-      })),
-      cronAlternatives.splice(0),
-    );
-    if (
-      !parents?.keys.size ||
-      ![...parents.keys].some((key) => staleKeys.has(key) || cappedKeys.has(key))
-    ) {
-      break;
-    }
-    for (const key of parents.keys) {
-      preserveKeys.add(key);
-      if (staleKeys.delete(key) || cappedKeys.delete(key)) {
-        previewStore[key] = beforeStore[key]!;
-      }
-    }
-    if (countUnarchivedSessionEntries(previewStore) <= params.maintenance.maxEntries) {
-      break;
-    }
-    plan();
-  }
-  for (const keys of [modelRunPrunedKeys, staleKeys, cappedKeys]) {
-    for (const key of keys) {
-      changes.set(key, "removed");
-    }
-  }
-  const modelRunPruned = modelRunPrunedKeys.size;
-  const capArchived = capArchivedKeys.size;
-  const pruned = staleKeys.size;
-  const capped = cappedKeys.size + capArchived;
-  const archived = archivedKeys.size + ageArchivedKeys.size;
+  const {
+    modelRunPruned,
+    archived: totalArchived,
+    capArchived,
+    pruned,
+    capped,
+  } = planSessionEntryMaintenance({
+    maintenance: params.maintenance,
+    initialUnarchivedCount: countUnarchivedSessionEntries(previewStore),
+    forceMaintenance: true,
+    readPreserveKeys: () => protection.keys,
+    deferArchiving: protection.deferArchiving,
+    log: false,
+    readAgeCandidates: () => previewStore,
+    readCapCandidates: () => ({ store: previewStore, maxEntries: params.maintenance.maxEntries }),
+    onRemoved: ({ key }, reason) => {
+      const keys =
+        reason === "model-run-pruned"
+          ? modelRunPrunedKeys
+          : reason === "pruned"
+            ? staleKeys
+            : cappedKeys;
+      keys.add(key);
+    },
+    onArchived: ({ key }, phase) => {
+      const keys =
+        phase === "dashboard" ? archivedKeys : phase === "age" ? ageArchivedKeys : capArchivedKeys;
+      keys.add(key);
+    },
+  });
+  const archived = totalArchived - capArchived;
   const entryCleanupArtifactPaths = new Set(params.snapshot.retainedArtifactPaths);
   for (const keys of [modelRunPrunedKeys, staleKeys, cappedKeys, dmScopeRetiredKeys]) {
     addEntryArtifactPathsToSet({
@@ -351,7 +295,7 @@ async function previewStoreCleanup(params: {
       keys,
     });
   }
-  const diskBudgetPreview = fs.existsSync(sqlitePath)
+  const diskBudgetPreview = fs.existsSync(resolveCleanupSqlitePath(params.target))
     ? await inspectSqliteSessionHistoryDiskBudget({
         agentId: params.target.agentId,
         storePath: params.target.storePath,
@@ -436,16 +380,13 @@ export async function runSessionsCleanup(params: {
     });
 
   const previewResults: SessionsCleanupRunResult["previewResults"] = [];
-  const changesByStore = new Map<string, Map<string, "archived" | "removed">>();
   for (const target of opts.dryRun ? targets : []) {
     const result = await withSessionCleanupStore(
       target,
       async (owner) => {
         const snapshot = await owner.read(Boolean(opts.fixMissing));
         return previewStoreCleanup({
-          changesByStore,
           cfg,
-          targets,
           target,
           maintenance,
           mode,
@@ -465,7 +406,6 @@ export async function runSessionsCleanup(params: {
   let failingTargetLifecycleCommitted = false;
   try {
     if (!opts.dryRun) {
-      const evictedChildren = targets.length > 1 ? new Map<string, string[]>() : undefined;
       for (const target of targets) {
         failingTarget = target;
         failingTargetLifecycleCommitted = false;
@@ -517,7 +457,6 @@ export async function runSessionsCleanup(params: {
                   params.commitGuard?.();
                 },
                 activeSessionKey: opts.activeKey,
-                maintenanceInventory: { cfg, targets, evictedChildren },
                 maintenanceOverride: {
                   ...maintenance,
                   mode,
@@ -555,7 +494,6 @@ export async function runSessionsCleanup(params: {
             owner.assertCurrent();
             const removedSessionKeys = new Set(lifecycleResult.removedSessionKeys);
             const appliedDiskBudget = await enforceSqliteSessionHistoryDiskBudget({
-              evictedChildren,
               agentId: target.agentId,
               storePath: target.storePath,
               mode,

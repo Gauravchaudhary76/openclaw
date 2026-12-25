@@ -25,9 +25,6 @@ import { beginAgentDeletionJournal } from "../test-utils/agent-deletion-journal.
 import { withOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import type { OpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { makeCronJob } from "./delivery.test-helpers.js";
-import { removeCronRunContinuationSessionIfIdle } from "./run-continuation-cleanup.js";
-import { createNoopLogger } from "./service.test-harness.js";
-import { sweepCronRunSessions } from "./session-reaper.js";
 import { runSessionRegistryMaintenance } from "./session-registry-maintenance.js";
 import * as cronStore from "./store.js";
 import * as cronReadStore from "./store/read-only.js";
@@ -78,55 +75,6 @@ describe("runSessionRegistryMaintenance", () => {
     expect(summary.skippedReason).toContain("cron store unreadable");
     expect(summary.pruned).toBe(0);
     expect(loadSessionEntry(stale)).toBeDefined();
-  });
-
-  it("keeps an existing parent through both cleanups while its child store is held", async () => {
-    await configure({ agents: { entries: { main: {}, research: {} } } });
-    const run = await writeStaleCronSession("main");
-    const base = { ...run, sessionKey: "agent:main:cron:done-job" };
-    const entry = loadSessionEntry(run)!;
-    await replaceSessionEntry(base, entry);
-    await replaceSessionEntry(run, {
-      ...entry,
-      cronRunContinuation: { lifecycleRevision: "revision", phase: "ready", basePersisted: true },
-    });
-    const child = {
-      agentId: "research",
-      storePath: path.join(state.sessionsDir("research"), "sessions.json"),
-      sessionKey: "agent:research:dashboard:child",
-    };
-    await replaceSessionEntry(child, {
-      sessionId: "child",
-      updatedAt: Date.now(),
-      spawnedBy: run.sessionKey,
-    });
-    await closeOpenClawAgentDatabasesAsync();
-    const refusal = createAgentDatabaseInspectionRefusal({
-      agentId: "research",
-      paths: [resolveSqliteTargetFromSessionStorePath(child.storePath).path],
-      pending: true,
-      reason: "Inspection pending",
-    });
-    recordAgentDatabaseAdmissions([refusal]);
-    await removeCronRunContinuationSessionIfIdle(run.sessionKey);
-    expect.soft(loadSessionEntry(run)?.sessionId).toBe(entry.sessionId);
-    const now = Date.now();
-    const sweep = (nowMs: number) =>
-      sweepCronRunSessions({
-        agentId: "main",
-        sessionStorePath: run.storePath,
-        log: createNoopLogger(),
-        nowMs,
-      });
-    await sweep(now);
-    expect(loadSessionEntry(run)?.sessionId).toBe(entry.sessionId);
-    await preparePendingAgentDatabase(refusal, { assertCurrent() {} }, async () => {
-      expect(loadSessionEntry(child)?.spawnedBy).toBe(run.sessionKey);
-    });
-    await sweep(now + 300_000);
-    expect(loadSessionEntry(run)?.sessionId).toBe(entry.sessionId);
-    await replaceSessionEntry(child, { ...loadSessionEntry(child)!, archivedAt: now });
-    expect((await sweep(now + 600_000)).pruned).toBe(1);
   });
 
   it.each([

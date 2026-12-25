@@ -2,7 +2,6 @@ import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core";
 import { resolveIdentityPathViaExistingAncestor } from "../../infra/path-existence.js";
 import { isIncognitoSessionKey, normalizeAgentId } from "../../routing/session-key.js";
-import { parseCronRunScopeSuffix } from "../../sessions/session-key-utils.js";
 import { sessionChanges } from "../../sessions/session-row-changes.js";
 import { matchesAgentDatabaseReadCandidatePath } from "../../state/openclaw-agent-db-resources.js";
 import { retainOpenClawAgentDatabaseReadCandidates } from "../../state/openclaw-agent-db.js";
@@ -30,13 +29,11 @@ export type PlacementSessionIdentityProbe = {
   sessionKey: string;
 };
 
-type PlacementIdentityEvidence = SessionIdentityEvidenceResult & { retainedCronStorePath?: string };
-
 export async function readPlacementSessionIdentityEvidence(
   cfg: OpenClawConfig,
   probes: readonly PlacementSessionIdentityProbe[],
   signal?: AbortSignal,
-): Promise<PlacementIdentityEvidence[]> {
+): Promise<SessionIdentityEvidenceResult[]> {
   signal?.throwIfAborted();
   const selected = captureSessionActorStorageOwner({});
   const capturedEnv = cloneEnvWithPlatformSemantics(
@@ -45,7 +42,7 @@ export async function readPlacementSessionIdentityEvidence(
       : process.env,
   );
   const env = { ...capturedEnv, OPENCLAW_STATE_DIR: resolveStateDir(capturedEnv) };
-  const results: PlacementIdentityEvidence[] = probes.map(() => ({ status: "absent" }));
+  const results: SessionIdentityEvidenceResult[] = probes.map(() => ({ status: "absent" }));
   const incognito = probes.flatMap((probe, index) =>
     isIncognitoSessionKey(probe.sessionKey) ? [{ probe, index }] : [],
   );
@@ -166,7 +163,6 @@ export async function readPlacementSessionIdentityEvidence(
         const agents = new Map(inventory.agents.map((agent) => [agent.agentId, agent]));
         type IdentityRead = {
           database: Readonly<{ agentId: string; path: string }>;
-          storePath: string;
           identities: SessionIdentityEvidenceIdentity[];
           indexes: number[];
         };
@@ -180,11 +176,10 @@ export async function readPlacementSessionIdentityEvidence(
                 : { status: "unknown", reason: "read-failed" };
             continue;
           }
-          for (const { database, target } of observed.reads) {
+          for (const { database } of observed.reads) {
             const key = JSON.stringify(database);
             const group: IdentityRead = groups.get(key) ?? {
               database,
-              storePath: target.storePath,
               identities: [],
               indexes: [],
             };
@@ -207,89 +202,24 @@ export async function readPlacementSessionIdentityEvidence(
               }
             };
             assertCurrent();
-            for (const [groupIndex, group] of reads.entries()) {
-              let evidence: PlacementIdentityEvidence[];
+            for (const [index, group] of reads.entries()) {
+              let evidence: SessionIdentityEvidenceResult[];
               try {
-                const reader = expectDefined(owners[groupIndex], "retained evidence reader");
-                const scope = {
-                  env: prepared.env,
-                  continuation: continuations.find(
-                    ({ path: continuationPath, owner }) =>
-                      continuationPath === group.database.path &&
-                      owner.receipt.agentId === group.database.agentId,
-                  )?.owner.receipt,
-                };
-                evidence = await reader.readIdentityEvidence(
-                  { identities: group.identities, ...scope },
+                evidence = await expectDefined(
+                  owners[index],
+                  "retained evidence reader",
+                ).readIdentityEvidence(
+                  {
+                    identities: group.identities,
+                    env: prepared.env,
+                    continuation: continuations.find(
+                      ({ path: continuationPath, owner }) =>
+                        continuationPath === group.database.path &&
+                        owner.receipt.agentId === group.database.agentId,
+                    )?.owner.receipt,
+                  },
                   signal,
                 );
-                const runs = evidence.flatMap((result, index) => {
-                  if (result.status !== "current") {
-                    return [];
-                  }
-                  const { baseSessionKey, runId } = parseCronRunScopeSuffix(result.sessionKey);
-                  return baseSessionKey && runId
-                    ? [{ index, key: result.sessionKey, baseSessionKey }]
-                    : [];
-                });
-                const readCronRuns = async (batch: typeof runs): Promise<void> => {
-                  if (!batch.length) {
-                    return;
-                  }
-                  let rows;
-                  try {
-                    rows = await reader.readExactEntries(
-                      {
-                        ...scope,
-                        sessionKeys: [
-                          ...new Set(batch.flatMap((run) => [run.key, run.baseSessionKey])),
-                        ],
-                        projection: "sharing",
-                      },
-                      signal,
-                    );
-                  } catch (error) {
-                    signal?.throwIfAborted();
-                    assertCurrent();
-                    if (error instanceof AggregateError) {
-                      throw error;
-                    }
-                    if (batch.length === 1) {
-                      evidence[expectDefined(batch[0], "cron identity").index] = {
-                        status: "unknown",
-                        reason: "read-failed",
-                      };
-                      return;
-                    }
-                    const middle = Math.floor(batch.length / 2);
-                    await readCronRuns(batch.slice(0, middle));
-                    await readCronRuns(batch.slice(middle));
-                    return;
-                  }
-                  const entries = new Map(
-                    rows.entries.map(({ sessionKey, entry }) => [sessionKey, entry]),
-                  );
-                  for (const { index, key, baseSessionKey } of batch) {
-                    const exact = entries.get(key);
-                    const base = entries.get(baseSessionKey);
-                    const marker = exact?.cronRunContinuation;
-                    if (
-                      exact &&
-                      exact.sessionId === group.identities[index]?.sessionId &&
-                      base?.sessionId !== exact.sessionId &&
-                      marker?.basePersisted &&
-                      marker.phase === "ready" &&
-                      !marker.ownerRunId
-                    ) {
-                      evidence[index] = {
-                        status: "current",
-                        sessionKey: key,
-                        retainedCronStorePath: group.storePath,
-                      };
-                    }
-                  }
-                };
-                await readCronRuns(runs);
               } catch (error) {
                 signal?.throwIfAborted();
                 assertCurrent();
@@ -331,7 +261,7 @@ export async function readPlacementSessionIdentityEvidence(
     }
     if (changed) {
       for (const { index } of disk) {
-        if (results[index]?.status === "absent" || results[index]?.retainedCronStorePath) {
+        if (results[index]?.status === "absent") {
           results[index] = { status: "unknown", reason: "read-failed" };
         }
       }

@@ -149,7 +149,6 @@ export function resolveAllAgentSessionStoreTargetsSync(
     env?: NodeJS.ProcessEnv;
     agentIds?: ReadonlySet<string>;
     fixedStoreAgentIds?: ReadonlySet<string>;
-    requireComplete?: boolean;
     onLegacyOnlyTarget?: (target: SessionStoreTarget) => void;
     registeredDatabases?: SessionStoreRegistryRead;
     readCandidates?: readonly SessionStoreReadCandidate[];
@@ -190,7 +189,7 @@ function resolveAllAgentSessionStoreTargets(
     fixedStoreAgentIds: params.fixedStoreAgentIds,
     excludeTarget: params.excludeTarget,
   });
-  const getRealAgentsRoot = createRealAgentsRootResolver(params.requireComplete);
+  const getRealAgentsRoot = createRealAgentsRootResolver();
   const validatedConfiguredTargets = configuredTargets.flatMap((target) => {
     if (params.excludeTarget?.(target)) {
       return [];
@@ -214,7 +213,6 @@ function resolveAllAgentSessionStoreTargets(
     }
     const validatedStorePath = resolveValidatedDiscoveredStorePathSync({
       sessionsDir: path.dirname(target.storePath),
-      requireComplete: params.requireComplete,
       agentsRoot,
       realAgentsRoot,
     });
@@ -243,7 +241,6 @@ function resolveAllAgentSessionStoreTargets(
           ? isValidatedRecoveryCandidateSessionsDir({ realAgentsRoot, sessionsDir })
           : resolveValidatedDiscoveredStorePathSync({
               sessionsDir,
-              requireComplete: params.requireComplete,
               agentsRoot: agentsDir,
               realAgentsRoot,
             });
@@ -262,7 +259,7 @@ function resolveAllAgentSessionStoreTargets(
         return [discovered];
       });
     } catch (err) {
-      if (shouldSkipDiscoveryError(err, params.requireComplete)) {
+      if (shouldSkipDiscoveryError(err)) {
         return [];
       }
       throw err;

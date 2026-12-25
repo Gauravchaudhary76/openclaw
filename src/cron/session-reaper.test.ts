@@ -11,7 +11,6 @@ import { subagentRuns } from "../agents/subagents/registry/subagent-registry-mem
 import { clearSubagentRunsReadCacheForTest } from "../agents/subagents/registry/subagent-registry-state.js";
 import { setRuntimeConfigSnapshot } from "../config/config.js";
 import * as sessionAccessor from "../config/sessions/session-accessor.js";
-import * as childReads from "../config/sessions/session-entry-children-read.js";
 import * as maintenanceReads from "../config/sessions/session-entry-read-maintenance.js";
 import * as sessionEntryReader from "../config/sessions/session-entry-read-runtime.js";
 import { sessionStoreLane } from "../config/sessions/session-transcript-worker-resources.js";
@@ -22,7 +21,6 @@ import {
   listOpenClawRegisteredAgentDatabases,
   unregisterOpenClawAgentDatabase,
 } from "../state/openclaw-agent-db-registry.js";
-import { withAgentDatabaseCloseFence } from "../state/openclaw-agent-db-resources.js";
 import {
   closeOpenClawAgentDatabaseByPathAsync,
   closeOpenClawAgentDatabasesForTest,
@@ -30,9 +28,6 @@ import {
 import { isSameOpenClawAgentDatabasePath } from "../state/openclaw-agent-db.paths.js";
 import { createOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { drainSessionStateForTest } from "../test-utils/session-state-cleanup.js";
-import { cronTestDeps } from "./service.fixture-builders.test-support.js";
-import { createSessionReaperTimerHarness } from "./service.session-reaper.test-support.js";
-import { runCronSchedulerMaintenance } from "./service/scheduler-maintenance.js";
 import type { Logger } from "./service/state.js";
 import { sweepCronRunSessions as sweepCronRunSessionsImpl } from "./session-reaper.js";
 import { resetReaperThrottle, seedSessionEntries } from "./session-reaper.test-support.js";
@@ -140,137 +135,6 @@ describe("sweepCronRunSessions", () => {
     resetGeneratedMediaTaskActivityForTests();
     await state.cleanup();
     state = undefined;
-  });
-
-  it("defers expiry until the child inventory is available again", async () => {
-    const key = "agent:main:cron:job:run:stale";
-    await writeEntry(key, expiredRun("stale"));
-    await withAgentDatabaseCloseFence({ agentId: "research" }, () => sweep(now));
-    expect(readSessionEntries(storePath)[key]?.sessionId).toBe("stale");
-    await expectSweep(now + 5 * 60_000, 1);
-  });
-
-  it("checks a custom child store even when that store has no expiry due", async () => {
-    const stores = (id = "main") => path.join(tmpDir, id, "sessions.json");
-    const scheduler = createSessionReaperTimerHarness().createState(
-      cronTestDeps({
-        storePath: state!.statePath("cron/jobs.json"),
-        log,
-        nowMs: () => now,
-        resolveSessionStoreAgentIds: async () => ["main", "research"],
-        resolveSessionStorePath: stores,
-      }),
-    );
-    scheduler.store = { version: 1, jobs: [] };
-    const parent = {
-      agentId: "main",
-      storePath: stores("main"),
-      sessionKey: "agent:main:cron:job:run:old",
-    };
-    const child = {
-      agentId: "research",
-      storePath: stores("research"),
-      sessionKey: "agent:research:dashboard:kept",
-    };
-    await replaceSessionEntry(parent, { sessionId: "old", updatedAt: now });
-    await replaceSessionEntry(child, {
-      sessionId: "child",
-      updatedAt: now,
-      spawnedBy: parent.sessionKey,
-    });
-    await runCronSchedulerMaintenance(scheduler);
-    now += 25 * 3_600_000;
-    using expiry = vi.spyOn(maintenanceReads, "readExpiredCronRunEntriesInWorker");
-    await runCronSchedulerMaintenance(scheduler);
-    expect(expiry).toHaveBeenCalledTimes(1);
-    expect(sessionAccessor.loadSessionEntry(parent)?.sessionId).toBe("old");
-    await patchSessionEntryCore(child, () => ({ archivedAt: now }));
-    now += 5 * 60_000;
-    await runCronSchedulerMaintenance(scheduler);
-    expect(sessionAccessor.loadSessionEntry(parent)).toBeUndefined();
-  });
-
-  it("preserves both parents of an archived key found in two stores until its child closes", async () => {
-    const first = "agent:main:cron:job:run:first";
-    const second = "agent:main:cron:job:run:second";
-    const archived = "agent:main:dashboard:archived";
-    const child = { agentId: "main", storePath, sessionKey: "agent:main:dashboard:open" };
-    await writeEntry(first, expiredRun("first"));
-    await writeEntry(second, expiredRun("second"));
-    const copy = { sessionId: "archived", updatedAt: now, archivedAt: now };
-    await writeEntry(archived, { ...copy, spawnedBy: first });
-    await replaceSessionEntry(
-      {
-        agentId: "main",
-        storePath: path.join(state!.sessionsDir("main"), "sessions.json"),
-        sessionKey: archived,
-      },
-      { ...copy, spawnedBy: second },
-    );
-    await writeEntry(child.sessionKey, { sessionId: "open", updatedAt: now, spawnedBy: archived });
-    await expectSweep(now);
-    const entries = readSessionEntries(storePath);
-    expect(entries[first]?.sessionId).toBe("first");
-    expect(entries[second]?.sessionId).toBe("second");
-    await patchSessionEntryCore(child, () => ({ archivedAt: now }));
-    await expectSweep(now + 5 * 60_000, 2);
-  });
-
-  it("batches retained parents across scheduled stores and retries after archival", async () => {
-    const agents = ["main", "research", "work"];
-    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {}, work: {} } } });
-    const store = (id = "main") => path.join(state!.sessionsDir(id), "sessions.json");
-    const scheduler = createSessionReaperTimerHarness().createState(
-      cronTestDeps({
-        storePath: state!.statePath("cron/jobs.json"),
-        log,
-        nowMs: () => now,
-        resolveSessionStoreAgentIds: async () => agents,
-        resolveSessionStorePath: store,
-      }),
-    );
-    scheduler.store = { version: 1, jobs: [] };
-    const parent = (id: string) => `agent:${id}:cron:job:run:old`;
-    const child = (id: string) => ({
-      agentId: "work",
-      storePath: store("work"),
-      sessionKey: `agent:work:dashboard:${id}`,
-    });
-    for (const agentId of agents) {
-      await replaceSessionEntry(
-        { agentId, storePath: store(agentId), sessionKey: parent(agentId) },
-        expiredRun(`old-${agentId}`),
-      );
-      await replaceSessionEntry(child(agentId), {
-        sessionId: `child-${agentId}`,
-        updatedAt: now,
-        spawnedBy: parent(agentId),
-      });
-    }
-    using reads = vi.spyOn(childReads, "listSessionChildEntriesReadOnly");
-    await runCronSchedulerMaintenance(scheduler);
-    expect(reads).toHaveBeenCalledTimes(agents.length);
-    for (const agentId of agents) {
-      expect(
-        sessionAccessor.loadSessionEntry({
-          agentId,
-          storePath: store(agentId),
-          sessionKey: parent(agentId),
-        }),
-      ).toBeDefined();
-      await patchSessionEntryCore(child(agentId), () => ({ archivedAt: now }));
-    }
-    now += 5 * 60_000;
-    await runCronSchedulerMaintenance(scheduler);
-    for (const agentId of agents) {
-      expect(
-        sessionAccessor.loadSessionEntry({
-          agentId,
-          storePath: store(agentId),
-          sessionKey: parent(agentId),
-        }),
-      ).toBeUndefined();
-    }
   });
 
   it("observes a committed deletion after an earlier sweep without host SQL", async () => {
@@ -477,24 +341,6 @@ describe("sweepCronRunSessions", () => {
     await expectSweep(now + 10 * 60_000, 1);
     expect(log.warn).not.toHaveBeenCalled();
     expect(readSessionEntries(storePath)).toEqual({});
-  });
-
-  it("keeps expired run parents until their last open descendant closes", async () => {
-    const parentKey = "agent:main:cron:job1:run:parent";
-    const childKey = "agent:main:dashboard:archived";
-    const leafKey = "agent:main:dashboard:leaf";
-    const leaf = { sessionId: "leaf", updatedAt: now, spawnedBy: childKey };
-    await seedSessionEntries(storePath, {
-      [parentKey]: continuation("parent"),
-      [childKey]: { sessionId: "child", updatedAt: now, archivedAt: now, spawnedBy: parentKey },
-      [leafKey]: leaf,
-      "agent:main:cron:job1:run:sibling": expiredRun("sibling"),
-    });
-    await expectSweep(now, 1);
-    expect(readSessionEntries(storePath)[parentKey]?.sessionId).toBe("parent");
-    await writeEntry(leafKey, { ...leaf, archivedAt: now });
-    await expectSweep(now + 5 * 60_000, 1);
-    expect(readSessionEntries(storePath)[parentKey]).toBeUndefined();
   });
 
   it("retains a continuation when a child is admitted after retention selection", async () => {

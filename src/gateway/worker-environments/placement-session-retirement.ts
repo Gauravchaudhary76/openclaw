@@ -1,5 +1,4 @@
 import { registerSessionMaintenancePreserveKeysProvider } from "../../config/sessions/store-maintenance-preserve.js";
-import { racePromiseWithAbortSignal } from "../../infra/abort-signal.js";
 import {
   sessionChanges,
   sessionChangeScopeAffectsStoredRows,
@@ -12,11 +11,7 @@ import type { WorkerSessionPlacementStore } from "./placement-store.js";
 import { isFailedWorkerPlacementEnvironmentGone } from "./placement-target.js";
 import type { WorkerEnvironmentService } from "./service.js";
 
-export type PlacementSessionEvidence =
-  | "current"
-  | "absent"
-  | "unknown"
-  | { kind: "retained-cron"; sessionKey: string; storePath: string };
+export type PlacementSessionEvidence = "current" | "absent" | "unknown";
 export type PlacementSessionEvidenceResolver = (
   placement: WorkerSessionPlacementIdentity,
 ) => Promise<PlacementSessionEvidence>;
@@ -24,18 +19,9 @@ export type PlacementSessionEvidenceResolver = (
 type PlacementSessionRetirementDeps = {
   placements: Pick<
     WorkerSessionPlacementStore,
-    | "prepareRuntimeRefresh"
-    | "getAsync"
-    | "getManyAsync"
-    | "listSessionIdentitiesAsync"
-    | "retireSessionPlacementAsync"
+    "getAsync" | "getManyAsync" | "listSessionIdentitiesAsync" | "retireSessionPlacementAsync"
   >;
   environments: Pick<WorkerEnvironmentService, "get">;
-  reclaimRetainedCron?: (
-    placement: Extract<WorkerSessionPlacementRecord, { state: "active" }>,
-    evidence: Extract<PlacementSessionEvidence, { kind: "retained-cron" }>,
-    signal?: AbortSignal,
-  ) => Promise<void>;
   forceDestroyEnvironment: (
     environmentId: string,
     onCleanupError?: (error: unknown) => void,
@@ -97,9 +83,9 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       unregisterPreservation();
     };
   };
-  const retirableState = (placement: WorkerSessionPlacementRecord) => {
+  const retireCurrent = async (placement: WorkerSessionPlacementRecord): Promise<boolean> => {
     if (placement.turnClaim) {
-      return undefined;
+      return false;
     }
     if (
       placement.environmentId !== null &&
@@ -110,24 +96,17 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
           placement,
         }))
     ) {
-      return undefined;
+      return false;
     }
-    return placement.state === "provisioning" ? undefined : placement.state;
-  };
-  const retireCurrent = async (
-    placement: WorkerSessionPlacementRecord,
-    reason: "absent" | "retained-cron",
-  ): Promise<boolean> => {
-    const expectedState = retirableState(placement);
-    if (!expectedState) {
+    if (placement.state === "provisioning") {
       return false;
     }
     await deps.placements.retireSessionPlacementAsync({
       sessionId: placement.sessionId,
-      expectedState,
+      expectedState: placement.state,
       expectedGeneration: placement.generation,
     });
-    if (reason === "absent" && placement.state === "requested") {
+    if (placement.state === "requested") {
       deps.warn(
         `Retired ownerless worker placement ${placement.sessionId} because its authoritative session is absent (${placement.state}@${placement.generation})`,
       );
@@ -142,59 +121,6 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
   ): Promise<boolean> => {
     const evidence = await resolveSessionEvidence(placement);
     signal?.throwIfAborted();
-    if (typeof evidence === "object") {
-      const reading = deps.placements.prepareRuntimeRefresh(placement.sessionId);
-      const facts = await racePromiseWithAbortSignal(
-        reading,
-        signal,
-        (aborted) => aborted.reason,
-      ).catch((error: unknown) => {
-        if (signal?.aborted) {
-          void reading.then(
-            (late) => late.release(),
-            () => {},
-          );
-        }
-        throw error;
-      });
-      try {
-        const current = facts.placement;
-        if (!current) {
-          return true;
-        }
-        if (
-          current.turnClaim ||
-          facts.pendingResult ||
-          facts.move ||
-          current.sessionKey !== placement.sessionKey ||
-          current.agentId !== placement.agentId
-        ) {
-          return false;
-        }
-        if (current.state === "active") {
-          await deps.reclaimRetainedCron?.(current, evidence, signal);
-          return false;
-        }
-        if (!retirableState(current)) {
-          return false;
-        }
-        const { retireIdleCronRunPlacement } =
-          await import("../../cron/run-continuation-cleanup.js");
-        return await retireIdleCronRunPlacement(
-          evidence,
-          placement.sessionId,
-          async (assertIdle) => {
-            signal?.throwIfAborted();
-            facts.assertCurrent();
-            assertIdle();
-            return retireCurrent(current, evidence.kind);
-          },
-          signal,
-        );
-      } finally {
-        facts.release();
-      }
-    }
     if (evidence !== "absent") {
       return evidence === "current";
     }
@@ -205,7 +131,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       return true;
     }
     try {
-      if (await retireCurrent(current, "absent")) {
+      if (await retireCurrent(current)) {
         return true;
       }
     } catch {
@@ -235,7 +161,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       return true;
     }
     try {
-      return await retireCurrent(current, "absent");
+      return await retireCurrent(current);
     } catch {
       return false;
     }

@@ -252,7 +252,6 @@ What gets removed:
 What is protected:
 
 - Pinned sessions and active work.
-- Cron runs with open descendants, including sessions on another agent.
 - Sessions you archived yourself, and sessions archived by age.
 - Sessions tied to an external chat, such as a DM, group, or thread. They are not removed by the entry cap.
 

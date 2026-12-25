@@ -13,18 +13,12 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "../config/runtime-snapshot.js";
-import * as sessionAccessor from "../config/sessions/session-accessor.js";
 import { loadSessionEntry, upsertSessionEntryCore } from "../config/sessions/session-accessor.js";
-import * as childReads from "../config/sessions/session-entry-children-read.js";
-import * as targets from "../config/sessions/targets-runtime.js";
-import { settleQueuedSessionDelivery } from "../gateway/server-restart-sentinel.js";
-import { drainPendingSessionDelivery } from "../infra/session-delivery-queue-recovery.js";
 import * as queue from "../infra/session-delivery-queue-storage.js";
 import { SessionDeliveryDeadLetteredError } from "../infra/session-delivery-queue.records.js";
 import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
 import * as lifecycle from "../sessions/session-controller.lifecycle.js";
 import { createDeferredCore } from "../shared/deferred.js";
-import { withAgentDatabaseCloseFence } from "../state/openclaw-agent-db-resources.js";
 import { openOpenClawStateDatabase } from "../state/openclaw-state-db.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { setCanonicalUserPreferences } from "../state/user-preferences.js";
@@ -54,99 +48,6 @@ async function seedContinuation() {
 
 const withContinuation = (run: (context: QueueContext) => Promise<void>) =>
   withOpenClawTestState({ scenario: "minimal" }, async () => run(await seedContinuation()));
-
-it.each(["inventory", "children", "new child"] as const)(
-  "finalizes an acknowledged delivery when cleanup defers: %s",
-  (failure) =>
-    withContinuation(async (context) => {
-      const id = await enqueueUnclaimedSessionDeliveryFixture(
-        {
-          kind: "agentTurn",
-          sessionKey: exact.sessionKey,
-          message: "generated image ready",
-          messageId: "cron-image",
-          expectedMediaUrls: ["/tmp/synthetic-image.png"],
-        },
-        context,
-      );
-      const unavailable = new Error("store unavailable");
-      const child = { agentId: "main", sessionKey: "agent:main:dashboard:late" };
-      const remove = sessionAccessor.deleteSessionEntryLifecycle;
-      const attempt =
-        failure === "new child"
-          ? vi
-              .spyOn(sessionAccessor, "deleteSessionEntryLifecycle")
-              .mockImplementationOnce(async (params) => {
-                await upsertSessionEntryCore(child, {
-                  sessionId: "late",
-                  updatedAt: 1,
-                  spawnedBy: exact.sessionKey,
-                });
-                return remove(params);
-              })
-          : failure === "inventory"
-            ? vi
-                .spyOn(targets, "resolveAllAgentSessionStoreTargetsAsync")
-                .mockRejectedValueOnce(unavailable)
-            : vi
-                .spyOn(childReads, "listSessionChildEntriesReadOnly")
-                .mockRejectedValueOnce(unavailable);
-      const deliver = vi.fn(async () => {});
-      await drainPendingSessionDelivery({
-        id,
-        queueContext: context,
-        deliver,
-        onSettled: settleQueuedSessionDelivery,
-        logLabel: "test",
-        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      });
-      expect(deliver).toHaveBeenCalledOnce();
-      expect(attempt).toHaveBeenCalled();
-      expect(await queue.loadPendingSessionDeliveries(context)).toEqual([]);
-      expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
-      if (failure === "new child") {
-        expect(loadSessionEntry(child)?.spawnedBy).toBe(exact.sessionKey);
-        await upsertSessionEntryCore(child, { archivedAt: Date.now() });
-      }
-      await removeIdle(exact.sessionKey, undefined, context);
-      expect(loadSessionEntry(exact)).toBeUndefined();
-    }),
-);
-
-it("reports deletion failures after ancestry checks succeed", () =>
-  withContinuation(async (context) => {
-    const failure = new Error("write failed");
-    vi.spyOn(sessionAccessor, "deleteSessionEntryLifecycle").mockRejectedValueOnce(failure);
-    await expect(removeIdle(exact.sessionKey, undefined, context)).rejects.toBe(failure);
-    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
-  }));
-
-it("defers idle deletion while a possible child store is closing", () =>
-  withContinuation(async (context) => {
-    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {} } } });
-    await withAgentDatabaseCloseFence({ agentId: "research" }, () =>
-      removeIdle(exact.sessionKey, undefined, context),
-    );
-    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
-    await removeIdle(exact.sessionKey, undefined, context);
-    expect(loadSessionEntry(exact)).toBeUndefined();
-  }));
-
-it("keeps the exact run while an open child still refers to it after settlement", () =>
-  withContinuation(async (context) => {
-    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {} } } });
-    const child = { agentId: "research", sessionKey: "agent:research:dashboard:worker" };
-    await upsertSessionEntryCore(child, {
-      sessionId: "worker",
-      updatedAt: 1,
-      spawnedBy: exact.sessionKey,
-    });
-    await removeIdle(exact.sessionKey, undefined, context);
-    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
-    await upsertSessionEntryCore(child, { archivedAt: Date.now() });
-    await removeIdle(exact.sessionKey, undefined, context);
-    expect(loadSessionEntry(exact)).toBeUndefined();
-  }));
 
 it("does not grant a private navigation reference authority over exact continuation cleanup", () =>
   withContinuation(async (context) => {

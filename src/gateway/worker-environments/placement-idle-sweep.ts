@@ -7,10 +7,7 @@ import {
   isSessionControllerWorkActive,
 } from "../../sessions/session-controller.lifecycle.js";
 import type { WorkerPlacementDispatchService } from "./placement-dispatch.js";
-import type {
-  WorkerSessionPlacementIdentity,
-  WorkerSessionPlacementRecord,
-} from "./placement-record.js";
+import type { WorkerSessionPlacementIdentity } from "./placement-record.js";
 import type { WorkerSessionPlacementStore } from "./placement-store.js";
 import type { WorkerEnvironmentService } from "./service.js";
 
@@ -19,7 +16,6 @@ class WorkerPlacementAutoSuspendBusyError extends Error {}
 export function createWorkerPlacementIdleSweep(options: {
   placements: WorkerSessionPlacementStore;
   environments: Pick<WorkerEnvironmentService, "get">;
-  isWorkspaceBusy?: (environmentId: string) => boolean;
   hasDesktopSession?: (environmentId: string, ownerEpoch: number) => boolean;
   dispatch: Pick<WorkerPlacementDispatchService, "reclaim">;
   reportChanges: (operation: () => Promise<void>) => Promise<void>;
@@ -78,134 +74,7 @@ export function createWorkerPlacementIdleSweep(options: {
           hasSessionControllerQueuedWork(target.storePath, identities, target.agentId);
       }));
 
-  type ActivePlacement = Extract<WorkerSessionPlacementRecord, { state: "active" }>;
-  const reclaim = async (
-    placement: ActivePlacement,
-    profileId: string,
-    suspendAfter: string | undefined,
-    signal?: AbortSignal,
-    cron?: { sessionKey: string; storePath: string },
-  ) => {
-    try {
-      const request = {
-        sessionId: placement.sessionId,
-        sessionKey: placement.sessionKey,
-        agentId: placement.agentId,
-      };
-      const hasSessionWork = await getSessionWorkAdmissionCheck?.(
-        cron ? { ...request, sessionKey: cron.sessionKey } : request,
-        signal,
-      );
-      if (signal?.aborted || options.isStopping?.()) {
-        return;
-      }
-      let assertCronIdle: (() => void) | undefined;
-      const assertCurrent = () => {
-        assertCronIdle?.();
-        const profile = options.getConfig().cloudWorkers?.profiles?.[profileId];
-        if (
-          !profile ||
-          profile.suspendAfter !== suspendAfter ||
-          (cron && options.isWorkspaceBusy?.(placement.environmentId)) ||
-          options.hasDesktopSession?.(placement.environmentId, placement.activeOwnerEpoch) ||
-          hasSessionWork?.()
-        ) {
-          throw new WorkerPlacementAutoSuspendBusyError();
-        }
-      };
-      const beforeDrain = Object.assign(
-        () => {
-          if (signal?.aborted || options.isStopping?.()) {
-            throw new WorkerPlacementAutoSuspendBusyError();
-          }
-          assertCurrent();
-          const current = options.placements.get(placement.sessionId);
-          if (
-            current?.state !== "active" ||
-            current.generation !== placement.generation ||
-            current.environmentId !== placement.environmentId ||
-            current.activeOwnerEpoch !== placement.activeOwnerEpoch ||
-            current.updatedAtMs !== placement.updatedAtMs ||
-            current.turnClaim
-          ) {
-            throw new WorkerPlacementAutoSuspendBusyError();
-          }
-        },
-        { assertCurrent, retainedCron: cron },
-      );
-      if (cron) {
-        beforeDrain();
-        const { retireIdleCronRunPlacement } =
-          await import("../../cron/run-continuation-cleanup.js");
-        const idle = await retireIdleCronRunPlacement(
-          cron,
-          placement.sessionId,
-          async (assertIdle) => {
-            assertCronIdle = assertIdle;
-            return true;
-          },
-          signal,
-        );
-        if (!idle) {
-          return;
-        }
-        beforeDrain();
-      }
-      await options.dispatch.reclaim(request, undefined, beforeDrain);
-      options.info(
-        cron
-          ? `reclaimed settled cron worker for ${placement.sessionKey}`
-          : `auto-suspended ${placement.sessionKey} after ${suspendAfter} idle; wakes on next message`,
-      );
-    } catch (error) {
-      if (signal?.aborted && error === signal.reason) {
-        return;
-      }
-      if (error instanceof WorkerPlacementAutoSuspendBusyError) {
-        return;
-      }
-      options.warn(
-        `Worker auto-suspend failed (${placement.sessionKey}): ${formatErrorMessage(error)}`,
-      );
-    }
-  };
   return {
-    async reclaimRetainedCron(
-      this: void,
-      placement: ActivePlacement,
-      evidence: { sessionKey: string; storePath: string },
-      signal?: AbortSignal,
-    ) {
-      const environment = options.environments.get(placement.environmentId);
-      const profile =
-        environment && options.getConfig().cloudWorkers?.profiles?.[environment.profileId];
-      if (
-        !environment ||
-        environment.retention ||
-        !profile ||
-        (profile.suspendAfter &&
-          (placement.sessionKey === evidence.sessionKey ||
-            Date.now() - placement.updatedAtMs < parseDurationMs(profile.suspendAfter))) ||
-        signal?.aborted ||
-        options.isStopping?.() ||
-        options.hasDesktopSession?.(placement.environmentId, placement.activeOwnerEpoch) ||
-        options.isWorkspaceBusy?.(placement.environmentId) ||
-        options.isPlacementOperationInFlight?.(placement.sessionId)
-      ) {
-        return;
-      }
-      const projection = await options.placements.readProjection([placement.sessionId], {
-        current: true,
-      });
-      if (
-        projection.workspaceRecoveryPendingSessionIds.has(placement.sessionId) ||
-        projection.moves.has(placement.sessionId) ||
-        projection.pendingResults.has(placement.sessionId)
-      ) {
-        return;
-      }
-      await reclaim(placement, environment.profileId, profile.suspendAfter, signal, evidence);
-    },
     async sweep(signal?: AbortSignal): Promise<void> {
       if (signal?.aborted || options.isStopping?.()) {
         return;
@@ -245,7 +114,61 @@ export function createWorkerPlacementIdleSweep(options: {
             continue;
           }
 
-          await reclaim(placement, environment.profileId, suspendAfter, signal);
+          try {
+            const request = {
+              sessionId: placement.sessionId,
+              sessionKey: placement.sessionKey,
+              agentId: placement.agentId,
+            };
+            const hasSessionWork = await getSessionWorkAdmissionCheck?.(request, signal);
+            if (signal?.aborted || options.isStopping?.()) {
+              return;
+            }
+            const assertCurrent = () => {
+              if (
+                options.getConfig().cloudWorkers?.profiles?.[environment.profileId]
+                  ?.suspendAfter !== suspendAfter ||
+                options.hasDesktopSession?.(placement.environmentId, placement.activeOwnerEpoch) ||
+                hasSessionWork?.()
+              ) {
+                throw new WorkerPlacementAutoSuspendBusyError();
+              }
+            };
+            const beforeDrain = Object.assign(
+              () => {
+                if (signal?.aborted || options.isStopping?.()) {
+                  throw new WorkerPlacementAutoSuspendBusyError();
+                }
+                assertCurrent();
+                const current = options.placements.get(placement.sessionId);
+                if (
+                  current?.state !== "active" ||
+                  current.generation !== placement.generation ||
+                  current.environmentId !== placement.environmentId ||
+                  current.activeOwnerEpoch !== placement.activeOwnerEpoch ||
+                  current.updatedAtMs !== placement.updatedAtMs ||
+                  current.turnClaim
+                ) {
+                  throw new WorkerPlacementAutoSuspendBusyError();
+                }
+              },
+              { assertCurrent },
+            );
+            await options.dispatch.reclaim(request, undefined, beforeDrain);
+            options.info(
+              `auto-suspended ${placement.sessionKey} after ${suspendAfter} idle; wakes on next message`,
+            );
+          } catch (error) {
+            if (signal?.aborted && error === signal.reason) {
+              return;
+            }
+            if (error instanceof WorkerPlacementAutoSuspendBusyError) {
+              continue;
+            }
+            options.warn(
+              `Worker auto-suspend failed (${placement.sessionKey}): ${formatErrorMessage(error)}`,
+            );
+          }
         }
       });
     },

@@ -205,16 +205,8 @@ export function createWorkerPlacementReclaim(options: WorkerPlacementReclaimOpti
         const root = sessionWorkspaceRoot(workspace);
         const journalPlacement = { ...current };
         let preparedClaim: Awaited<ReturnType<typeof claimReclaim>> | undefined;
-        const retained = beforeDrain?.retainedCron;
         return await options.withPreparedRecovery(
-          retained
-            ? {
-                sessionId: current.sessionId,
-                agentId: current.agentId,
-                sessionKey: retained.sessionKey,
-                expectedStorePath: retained.storePath,
-              }
-            : current,
+          current,
           () => {
             reauthorize?.();
             if (preparedClaim && !placements.validateWorkspaceResultClaim(preparedClaim)) {

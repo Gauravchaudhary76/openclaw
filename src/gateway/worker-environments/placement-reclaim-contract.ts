@@ -6,7 +6,6 @@ import type {
   WorkerPlacementAuthorization,
   WorkerPlacementReclaimRequest,
   WorkerPlacementReclaimSource,
-  WorkerPlacementReclaimSourceCheck,
 } from "./service-contract.js";
 import type { WorkerSessionWorkspace } from "./session-workspace.js";
 import type {
@@ -24,7 +23,7 @@ export type PreparedWorkerWorkspaceRecovery = {
 };
 
 export type WithPreparedWorkerWorkspaceRecovery = <T>(
-  identity: WorkerSessionPlacementIdentity & { expectedStorePath?: string },
+  identity: WorkerSessionPlacementIdentity,
   assertCurrent: () => void,
   run: (recovery: PreparedWorkerWorkspaceRecovery) => Promise<T>,
 ) => Promise<T>;
@@ -50,7 +49,7 @@ export type WorkerPlacementReclaimBarriers = {
   runReclaimPreparation: (
     params: WorkerPlacementReclaimRequest & {
       authorize?: WorkerPlacementAuthorization;
-      beforeDrain?: WorkerPlacementReclaimSourceCheck;
+      beforeDrain?: WorkerPlacementAuthorization;
       pendingOperations?: WorkerPlacementPendingOperations;
       run: (authorize?: WorkerPlacementAuthorization) => Promise<WorkerReclaimPlacement>;
     },
@@ -58,7 +57,7 @@ export type WorkerPlacementReclaimBarriers = {
   runReclaimBarrier: (
     params: WorkerPlacementReclaimRequest & {
       authorize?: WorkerPlacementAuthorization;
-      beforeDrain?: WorkerPlacementReclaimSourceCheck;
+      beforeDrain?: WorkerPlacementAuthorization;
       begin: (assertCurrent?: () => void) => Promise<WorkerReclaimStartPlacement>;
       reclaim: (
         workspace: WorkerSessionWorkspace,

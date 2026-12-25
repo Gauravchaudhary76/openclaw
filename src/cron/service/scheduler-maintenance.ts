@@ -1,6 +1,6 @@
 import { normalizeAgentId } from "../../routing/session-key.js";
 import { tryResolveCronJobEffectiveAgentId } from "../agent-id.js";
-import { sweepCronRunSessionStores } from "../session-reaper.js";
+import { sweepCronRunSessions } from "../session-reaper.js";
 import type { CronServiceState } from "./state.js";
 import { ensureLoaded } from "./store.js";
 
@@ -33,19 +33,26 @@ export async function runCronSchedulerMaintenance(state: CronServiceState): Prom
         reaperAgentIds.add(defaultAgentId);
       }
       const nowMs = state.deps.nowMs();
-      const stores = Array.from(reaperAgentIds).flatMap((agentId) => {
+      for (const agentId of reaperAgentIds) {
         const storePath = state.deps.resolveSessionStorePath
           ? state.deps.resolveSessionStorePath(agentId)
           : state.deps.sessionStorePath;
-        return storePath ? [{ agentId, storePath }] : [];
-      });
-      await sweepCronRunSessionStores({
-        stores,
-        cronConfig: state.deps.cronConfig,
-        isAgentAvailable: state.deps.isAgentAvailable,
-        nowMs,
-        log: state.deps.log,
-      });
+        if (!storePath) {
+          continue;
+        }
+        try {
+          await sweepCronRunSessions({
+            agentId,
+            cronConfig: state.deps.cronConfig,
+            sessionStorePath: storePath,
+            isAgentAvailable: state.deps.isAgentAvailable,
+            nowMs,
+            log: state.deps.log,
+          });
+        } catch (err) {
+          state.deps.log.warn({ err: String(err), storePath }, "cron: session reaper sweep failed");
+        }
+      }
     }
   } catch (err) {
     state.deps.log.warn({ err: String(err) }, "cron: session reaper preparation failed");
