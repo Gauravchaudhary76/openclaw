@@ -364,6 +364,7 @@ export type SessionEntryMaintenancePlan = SessionEntryMaintenanceCounts & {
   stateDeletePlans: SessionStateDeletePlan[];
 };
 export type SessionEntryMaintenanceResult = SessionEntryMaintenanceCounts & {
+  maintenanceError?: Error;
   archivedTranscripts: SessionLifecycleArchivedTranscript[];
 };
 export type LifecycleArtifactCleanupPlan = {
