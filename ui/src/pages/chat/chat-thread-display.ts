@@ -85,7 +85,7 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
             launch &&
             (tool.exitCode !== undefined ||
               tool.outputText?.match(
-                /(?:^|\n\n)Process (?:exited with signal (?:SIG[A-Z0-9]+|\d+)|stopped by request \(signal (?:SIG[A-Z0-9]+|\d+)\))\.(?: Cleanup failed; use process log for details\.)?(?:\n\nThe command was terminated, but [^\n]+)?$/u,
+                /(?:^|\n\n)Process (?:exited with (?:signal (?:SIG[A-Z0-9]+|\d+)|unknown exit code)|stopped by request \((?:signal (?:SIG[A-Z0-9]+|\d+)|unknown exit code)\))\.(?: Cleanup failed; use process log for details\.)?(?:\n\nThe command was terminated, but [^\n]+)?$/u,
               ))
           ) {
             const calls = launches.get(launch.origin);

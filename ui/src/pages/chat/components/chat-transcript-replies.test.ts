@@ -610,12 +610,21 @@ it.each([
   "sandbox failure",
   "polled",
   "signal",
+  "manual",
+  "unknown",
   "unkeyed final",
   "retired MCP",
 ] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
   const keyed = mode !== "unkeyed";
   const sandbox = mode === "sandbox" || mode === "sandbox failure";
-  const polled = mode === "polled" || mode === "signal";
+  const terminal = {
+    signal: "Process exited with signal SIGKILL.",
+    manual: "Process stopped by request (unknown exit code).",
+    unknown: "Process exited with unknown exit code.",
+  };
+  const receipt =
+    mode === "signal" || mode === "manual" || mode === "unknown" ? terminal[mode] : undefined;
+  const polled = mode === "polled" || Boolean(receipt);
   const prior = mode === "prior command" || mode === "prior wake" || polled || sandbox;
   const hidden =
     mode === "hidden" ||
@@ -701,17 +710,21 @@ it.each([
                     ...turn(
                       "poll-result",
                       "toolResult",
-                      mode === "signal"
-                        ? "(no new output)\n\nProcess exited with signal SIGKILL."
-                        : "Done",
+                      receipt ? `(no new output)\n\n${receipt}` : "Done",
                       { runId: "earlier" },
                       1.25,
                     ),
                     toolName: "process",
                     toolCallId: "poll",
                     details: projectToolResultDetails(
-                      mode === "signal"
-                        ? { status: "failed", sessionId: "earlier-1", exitSignal: "SIGKILL" }
+                      receipt
+                        ? {
+                            status: "failed",
+                            sessionId: "earlier-1",
+                            ...(mode === "signal"
+                              ? { exitSignal: "SIGKILL" }
+                              : { exitReason: "manual-cancel" }),
+                          }
                         : { status: "completed", sessionId: "earlier-1", exitCode: 0 },
                       1024,
                       { toolName: "process" },
