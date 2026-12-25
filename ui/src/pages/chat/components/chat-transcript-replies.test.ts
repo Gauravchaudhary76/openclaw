@@ -435,11 +435,20 @@ it("keeps the original prompt through an exec continuation", async () => {
     turn("a6", "assistant", "Verified", check),
   ];
   const props = threadProps("resume", "agent:main:dashboard:resume", messages);
-  const { container, start } = threadView(props);
+  const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
   await start();
   expectEntryText(container, "a6", "Verified");
   expect(container.querySelectorAll(replyName)).toHaveLength(1);
   expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
+  const search = getTranscriptState(props.paneId).search;
+  search.toggle();
+  search.setQuery(compileTranscriptSearch("Verified"));
+  rerender();
+  await flushDeferredRowPrune();
+  expectEntryText(container, "a6", "Verified");
+  expect(container.querySelector('[data-entry-id="p2"], [data-entry-id="a4"]')).toBeNull();
+  requireElement(container, 'button[aria-label="Replying to Alice"]').click();
+  await waitForSolid(() => expectEntryText(container, "p2", "hey hey"));
 });
 
 it("keeps a direct answer unlabeled across tool activity without a run ID", async () => {

@@ -247,16 +247,14 @@ function prepareFrame(frame: AgentRunFrameRenderItem, opts: AgentRunFrameOptions
     isStreaming: frame.outcome.kind === "active",
     runId: frame.runId,
   };
-  const replyGroup =
-    sourceActionOwner && groups.find((group) => group.messages.includes(sourceActionOwner));
   const frameReplyLine =
     fragment && !fragment.first
       ? NO_REPLY_LINE
       : resolveGroupReplyLine(
           {
-            ...(replyGroup ?? shell),
-            replyToSender: replyGroup?.replyToSender ?? shell.replyToSender,
-            replyToMessage: replyGroup?.replyToMessage ?? shell.replyToMessage,
+            ...((sourceActionOwner &&
+              groups.find((group) => group.messages.includes(sourceActionOwner))) ||
+              shell),
             replyPreviousMessageId: shell.replyPreviousMessageId,
           },
           opts.renderGroupOptions(shell).resolveReplyPreview,
