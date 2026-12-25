@@ -476,10 +476,12 @@ it.each([
   "queued",
   "completed before interruption",
   "older page missing",
+  "partial with launch",
 ])("does not link an exec continuation to an intervening prompt (%s)", async (mode) => {
+  const partial = mode === "older page missing" || mode === "partial with launch";
   const messages = [
-    ...(mode === "older page missing" ? [] : [keyedPrompt("build")]),
-    ...(mode === "queued" || mode === "older page missing"
+    ...(partial ? [] : [keyedPrompt("build")]),
+    ...(mode === "queued" || partial
       ? []
       : [turn("a3", "assistant", "Building", { runId: "build" })]),
     ...(mode === "completed before interruption"
@@ -502,6 +504,16 @@ it.each([
       "Review?",
       mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
     ),
+    ...(mode === "partial with launch"
+      ? [
+          {
+            ...turn("visible", "toolResult", "Started", { runId: "review" }, 4.1),
+            toolName: "exec",
+            toolCallId: "visible",
+            details: { status: "running" },
+          },
+        ]
+      : []),
     ...(mode === "older last" || mode === "newer last"
       ? (mode === "older last" ? ["review", "build"] : ["build", "review"]).map((runId, index) =>
           Object.assign(
@@ -510,9 +522,7 @@ it.each([
           ),
         )
       : []),
-    ...(mode === "queued" ||
-    mode === "older page missing" ||
-    mode === "completed before interruption"
+    ...(mode === "queued" || partial || mode === "completed before interruption"
       ? [
           {
             ...turn("prior", "assistant", "Reviewed", { runId: "review" }, 4.5),
@@ -533,7 +543,7 @@ it.each([
     "interrupted",
     "agent:main:dashboard:interrupted",
     messages,
-    mode === "older page missing"
+    partial
       ? {
           transcriptMetadata: projectChatTranscriptMetadata({
             key: "agent:main:dashboard:interrupted",
@@ -564,9 +574,11 @@ it.each([
   "prior command",
   "prior wake",
   "sandbox",
+  "sandbox failure",
 ] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
   const keyed = mode !== "unkeyed";
-  const prior = mode === "prior command" || mode === "prior wake" || mode === "sandbox";
+  const sandbox = mode === "sandbox" || mode === "sandbox failure";
+  const prior = mode === "prior command" || mode === "prior wake" || sandbox;
   const hidden = mode === "hidden" || mode === "answered" || prior;
   const check = { runId: "check" };
   const messages = [
@@ -582,12 +594,17 @@ it.each([
             ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
             toolName: "exec",
             toolCallId: "done",
-            details:
-              mode === "sandbox"
-                ? projectToolResultDetails({ status: "completed", exitCode: 0 }, 1024, {
+            details: sandbox
+              ? projectToolResultDetails(
+                  mode === "sandbox failure"
+                    ? { status: "failed", exitCode: null, durationMs: 0 }
+                    : { status: "completed", exitCode: 0 },
+                  1024,
+                  {
                     toolName: "exec",
-                  }).details
-                : { status: mode === "prior wake" ? "running" : "completed" },
+                  },
+                ).details
+              : { status: mode === "prior wake" ? "running" : "completed" },
           },
           {
             ...turn(

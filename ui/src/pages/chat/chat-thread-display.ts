@@ -65,7 +65,7 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
     }
     resuming ??= readProjectedContinuation(item.message);
     const runId = transcriptRunId(item.message);
-    if (!resuming) {
+    if (!historyHasMore && !resuming) {
       for (const tool of extractToolCardsCached(item.message)) {
         if (tool.name !== "exec") {
           continue;
@@ -74,8 +74,14 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
         const origin = owner && (origins.get(owner) ?? owner);
         const calls = launches.get(origin) ?? new Set<string>();
         const key = tool.callId ?? tool.id;
-        const status = asNullableRecord(tool.details)?.status;
-        if (tool.exitCode !== undefined || status === "completed" || status === "failed") {
+        const details = asNullableRecord(tool.details);
+        if (
+          tool.exitCode !== undefined ||
+          typeof details?.durationMs === "number" ||
+          details?.status === "completed" ||
+          details?.status === "failed" ||
+          tool.isError === true
+        ) {
           calls.delete(key);
         } else {
           calls.add(key);
@@ -99,9 +105,11 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
     if (resuming && current !== runId && !origins.has(runId)) {
       const supported =
         resuming !== "exec" ||
-        (launches.size === 0
-          ? !historyHasMore && promptCount === 1 && current && pending.has(current)
-          : launches.size === 1 && current && launches.has(current));
+        (!historyHasMore &&
+          current &&
+          (launches.size === 0
+            ? promptCount === 1 && pending.has(current)
+            : launches.size === 1 && launches.has(current)));
       const origin = supported && current === turnRun ? turnRun : null;
       origins.set(runId, origin);
       if (resuming === "exec" && origin && launches.get(origin)?.size === 1) {
