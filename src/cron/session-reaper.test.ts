@@ -190,6 +190,32 @@ describe("sweepCronRunSessions", () => {
     expect(sessionAccessor.loadSessionEntry(parent)).toBeUndefined();
   });
 
+  it("preserves both parents of an archived key found in two stores until its child closes", async () => {
+    const first = "agent:main:cron:job:run:first";
+    const second = "agent:main:cron:job:run:second";
+    const archived = "agent:main:dashboard:archived";
+    const child = { agentId: "main", storePath, sessionKey: "agent:main:dashboard:open" };
+    await writeEntry(first, expiredRun("first"));
+    await writeEntry(second, expiredRun("second"));
+    const copy = { sessionId: "archived", updatedAt: now, archivedAt: now };
+    await writeEntry(archived, { ...copy, spawnedBy: first });
+    await replaceSessionEntry(
+      {
+        agentId: "main",
+        storePath: path.join(state!.sessionsDir("main"), "sessions.json"),
+        sessionKey: archived,
+      },
+      { ...copy, spawnedBy: second },
+    );
+    await writeEntry(child.sessionKey, { sessionId: "open", updatedAt: now, spawnedBy: archived });
+    await expectSweep(now);
+    const entries = readSessionEntries(storePath);
+    expect(entries[first]?.sessionId).toBe("first");
+    expect(entries[second]?.sessionId).toBe("second");
+    await patchSessionEntryCore(child, () => ({ archivedAt: now }));
+    await expectSweep(now + 5 * 60_000, 2);
+  });
+
   it("batches retained parents across scheduled stores and retries after archival", async () => {
     const agents = ["main", "research", "work"];
     setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {}, work: {} } } });

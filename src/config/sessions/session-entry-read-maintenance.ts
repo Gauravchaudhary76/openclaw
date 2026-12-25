@@ -26,7 +26,7 @@ export async function collectSessionAncestors(params: {
   for (const key of pending) {
     seen.add(key);
   }
-  const parents = new Map<string, string>();
+  const parents = new Map<string, Set<string>>();
   for (let offset = 0; offset < pending.length;) {
     const keys = pending.slice(offset, offset + 32);
     const batch = candidates.slice(offset, offset + keys.length);
@@ -42,7 +42,12 @@ export async function collectSessionAncestors(params: {
         if (!parent || !keys.includes(parent)) {
           continue;
         }
-        parents.set(sessionKey, parent);
+        const links = parents.get(sessionKey);
+        if (links) {
+          links.add(parent);
+        } else {
+          parents.set(sessionKey, new Set([parent]));
+        }
         if (entry.archivedAt === undefined) {
           preserveKeys.add(parent);
         } else if (!seen.has(sessionKey)) {
@@ -53,8 +58,7 @@ export async function collectSessionAncestors(params: {
     }
   }
   for (const key of preserveKeys) {
-    const parent = parents.get(key);
-    if (parent) {
+    for (const parent of parents.get(key) ?? []) {
       preserveKeys.add(parent);
     }
   }
