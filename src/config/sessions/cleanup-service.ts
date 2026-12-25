@@ -219,6 +219,7 @@ function addEntryArtifactPathsToSet(params: {
 async function previewStoreCleanup(params: {
   cfg: OpenClawConfig;
   target: SessionStoreTarget;
+  targets: readonly SessionStoreTarget[];
   maintenance: ResolvedSessionMaintenanceConfig;
   mode: ResolvedSessionMaintenanceConfig["mode"];
   dryRun: boolean;
@@ -293,7 +294,7 @@ async function previewStoreCleanup(params: {
   plan();
   while (true) {
     using parents = await prepareCronParentPreservation(
-      params.target,
+      { ...params.target, inventory: { cfg: params.cfg, targets: params.targets } },
       [...staleKeys, ...cappedKeys].map((sessionKey) => ({
         sessionKey,
         expectedEntry: beforeStore[sessionKey],
@@ -423,6 +424,7 @@ export async function runSessionsCleanup(params: {
         const snapshot = await owner.read(Boolean(opts.fixMissing));
         return previewStoreCleanup({
           cfg,
+          targets,
           target,
           maintenance,
           mode,
@@ -493,6 +495,7 @@ export async function runSessionsCleanup(params: {
                   params.commitGuard?.();
                 },
                 activeSessionKey: opts.activeKey,
+                maintenanceInventory: { cfg, targets },
                 maintenanceOverride: {
                   ...maintenance,
                   mode,

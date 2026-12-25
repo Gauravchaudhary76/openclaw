@@ -60,7 +60,10 @@ import {
   refreshSessionMaintenanceStatisticsInWorker,
 } from "./session-maintenance-finalization.js";
 import type { SessionMaintenancePreservationSnapshot } from "./store-maintenance-preserve-snapshot.types.js";
-import { prepareCronParentPreservation } from "./store-maintenance-preserve.js";
+import {
+  type CleanupSessionInventory,
+  prepareCronParentPreservation,
+} from "./store-maintenance-preserve.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
   normalizeResolvedMaintenanceConfigInput,
@@ -324,6 +327,7 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   options: {
     deletedEntriesBeforeMaintenance?: number;
     capPreserveKeys?: Set<string>;
+    inventory?: CleanupSessionInventory;
     isCurrent?: () => boolean;
     retainedExecution?: OpenClawAgentDatabaseExecution;
     readCustody?: AgentDatabaseRequestExecutionSource["readCustody"];
@@ -359,7 +363,12 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   }
   const planned = plans.flatMap((plan) => plan.entryRemovals);
   using parents = await prepareCronParentPreservation(
-    { agentId: scope.agentId, storePath: scope.ownerStorePath ?? scope.path, env: scope.env },
+    {
+      agentId: scope.agentId,
+      storePath: scope.ownerStorePath ?? scope.path,
+      env: scope.env,
+      inventory: options.inventory,
+    },
     planned,
     plans.flatMap((plan) => plan.cronAlternatives ?? []),
   );

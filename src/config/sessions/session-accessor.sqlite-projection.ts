@@ -90,6 +90,7 @@ export async function applySessionEntryLifecycleMutation(
         storePath: params.storePath,
         activeSessionKey: params.activeSessionKey,
         maintenanceOverride: params.maintenanceOverride,
+        maintenanceInventory: params.maintenanceInventory,
         commitGuard: params.commitGuard,
       },
       resolved,
@@ -440,6 +441,7 @@ async function applyLifecyclePass(
         {
           deletedEntriesBeforeMaintenance: preparedWrite.deletedEntries,
           capPreserveKeys: params.maintenanceOverride ? capPreserveKeys : undefined,
+          inventory: params.maintenanceInventory,
         },
       );
     let publishedRemovalTranscripts: SessionLifecycleArchivedTranscript[] = [];

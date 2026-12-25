@@ -206,3 +206,41 @@ it.each(["manual", "automatic"] as const)(
       expect(loadSessionEntry(recent)?.sessionId).toBe("recent");
     }),
 );
+
+it.each(["config", "target"] as const)(
+  "uses the cleanup %s to find children outside the runtime inventory",
+  (source) =>
+    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+      const cfg = {
+        agents: { entries: { main: {}, research: {} }, ownership: "explicit" as const },
+        session: {
+          maintenance: { mode: "warn" as const, pruneAfter: "30d", maxDiskBytes: false as const },
+        },
+      };
+      setRuntimeConfigSnapshot(cfg, cfg);
+      const store = state.statePath("custom/{agentId}/sessions.json");
+      const main = { agentId: "main", storePath: store.replace("{agentId}", "main") };
+      const research = { agentId: "research", storePath: store.replace("{agentId}", "research") };
+      const parent = { ...main, sessionKey: "agent:main:cron:check:run:old" };
+      const child = { ...research, sessionKey: "agent:research:dashboard:open" };
+      const now = Date.now();
+      await seed(parent, { sessionId: "old", updatedAt: now - 31 * day });
+      await seed(child, {
+        sessionId: "open",
+        updatedAt: now,
+        spawnedBy: parent.sessionKey,
+        parentSessionId: "old",
+      });
+      const run = (dryRun: boolean) =>
+        runSessionsCleanup({
+          cfg: source === "config" ? { ...cfg, session: { ...cfg.session, store } } : cfg,
+          opts: { enforce: true, dryRun },
+          targets: source === "config" ? [main] : [main, research],
+        });
+      const preview = await run(true);
+      await run(false);
+      expect.soft(preview.previewResults[0]?.staleKeys).toEqual(new Set());
+      expect(loadSessionEntry(child)?.spawnedBy).toBe(parent.sessionKey);
+      expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+    }),
+);

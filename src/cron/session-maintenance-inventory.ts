@@ -188,6 +188,7 @@ export async function withCronRunMaintenance(
   params: {
     env: NodeJS.ProcessEnv;
     assertCurrent: () => void;
+    cfg?: OpenClawConfig;
     stores: readonly SessionStoreTarget[];
     ancestry?: ReturnType<typeof watchSessionAncestry>;
   },
@@ -201,7 +202,7 @@ export async function withCronRunMaintenance(
   }) => Promise<void>,
 ) {
   return withSessionMaintenanceInventory(
-    { ...params, cfg: getRuntimeConfigSnapshot() ?? {} },
+    { ...params, cfg: params.cfg ?? getRuntimeConfigSnapshot() ?? {} },
     async ({ targets, deletedAgents, skippedReason, assertCurrent }) => {
       if (skippedReason) {
         return false;

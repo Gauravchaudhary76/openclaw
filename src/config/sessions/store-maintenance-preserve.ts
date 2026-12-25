@@ -9,6 +9,7 @@ import { parseCronRunScopeSuffix } from "../../sessions/session-key-utils.js";
 import { prepareUnfinishedGitHubPublicationKeys } from "../../state/github-publication-session-lifecycles.js";
 import { resolveExplicitIncognitoAgentSqliteTarget } from "../../state/openclaw-agent-db.paths.js";
 import { preparePersonalSessionPins } from "../../state/user-preferences-session-pins.js";
+import type { OpenClawConfig } from "../types.openclaw.js";
 import type { SessionEntryRemovalPlan } from "./session-accessor.sqlite-lifecycle-types.js";
 import { SqliteSessionMutationConflictError } from "./session-mutation-conflict-error.js";
 import {
@@ -17,6 +18,7 @@ import {
   resolveSessionMaintenancePreserveKeys,
 } from "./store-maintenance-preserve-snapshot.js";
 import type { SessionMaintenancePreservationSnapshot } from "./store-maintenance-preserve-snapshot.types.js";
+import type { SessionStoreTarget } from "./targets.js";
 import type { SessionEntry } from "./types.js";
 
 type PreparedSessionMaintenancePreserveKeys = {
@@ -193,8 +195,18 @@ export async function collectSessionMaintenancePreserveKeysForStore(params: {
   }
 }
 
+export type CleanupSessionInventory = {
+  cfg: OpenClawConfig;
+  targets: readonly SessionStoreTarget[];
+};
+
 export async function prepareCronParentPreservation(
-  scope: { agentId: string; storePath?: string; env?: NodeJS.ProcessEnv },
+  scope: {
+    agentId: string;
+    storePath?: string;
+    env?: NodeJS.ProcessEnv;
+    inventory?: CleanupSessionInventory;
+  },
   removals: readonly SessionEntryRemovalPlan[],
   alternatives: readonly string[] = [],
 ) {
@@ -214,7 +226,10 @@ export async function prepareCronParentPreservation(
     await withCronRunMaintenance(
       {
         env: scope.env ?? process.env,
-        stores: scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : [],
+        cfg: scope.inventory?.cfg,
+        stores:
+          scope.inventory?.targets ??
+          (scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : []),
         ancestry,
         assertCurrent: ancestry.assertCurrent,
       },

@@ -40,6 +40,7 @@ import type { SessionCreationOperation } from "./session-creation-operation.js";
 import type { SessionOwnerAssignment } from "./session-entry-provenance.js";
 import type { SessionMcpStoreSource } from "./session-mcp-store-admission.js";
 import type { SessionMaintenancePreservationSnapshot } from "./store-maintenance-preserve-snapshot.types.js";
+import type { CleanupSessionInventory } from "./store-maintenance-preserve.js";
 import type { ResolvedSessionMaintenanceConfig } from "./store-maintenance.js";
 import type { InternalSessionEntry as SessionEntry } from "./types.js";
 
@@ -154,6 +155,7 @@ export type SessionEntryLifecycleMutationParams = {
   upserts?: Iterable<SessionEntryLifecycleUpsert>;
   activeSessionKey?: string;
   maintenanceOverride?: Partial<ResolvedSessionMaintenanceConfig>;
+  maintenanceInventory?: CleanupSessionInventory;
   skipMaintenance?: boolean;
   captureArtifactCleanupError?: boolean;
   allowCanonicalRepair?: boolean;
