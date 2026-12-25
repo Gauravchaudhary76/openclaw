@@ -92,9 +92,9 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       unregisterPreservation();
     };
   };
-  const canRetireCurrent = (placement: WorkerSessionPlacementRecord) => {
+  const retirableState = (placement: WorkerSessionPlacementRecord) => {
     if (placement.turnClaim) {
-      return false;
+      return undefined;
     }
     if (
       placement.environmentId !== null &&
@@ -105,20 +105,21 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
           placement,
         }))
     ) {
-      return false;
+      return undefined;
     }
-    return placement.state !== "provisioning";
+    return placement.state === "provisioning" ? undefined : placement.state;
   };
   const retireCurrent = async (
     placement: WorkerSessionPlacementRecord,
     reason: "absent" | "retained-cron",
   ): Promise<boolean> => {
-    if (!canRetireCurrent(placement)) {
+    const expectedState = retirableState(placement);
+    if (!expectedState) {
       return false;
     }
     await deps.placements.retireSessionPlacementAsync({
       sessionId: placement.sessionId,
-      expectedState: placement.state,
+      expectedState,
       expectedGeneration: placement.generation,
     });
     if (reason === "absent" && placement.state === "requested") {
@@ -157,7 +158,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
           return true;
         }
         if (
-          !canRetireCurrent(current) ||
+          !retirableState(current) ||
           facts.pendingResult ||
           facts.move ||
           current.sessionKey !== placement.sessionKey ||
