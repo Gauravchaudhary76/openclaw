@@ -465,7 +465,7 @@ it.each(["completed", "intervening", "progress"])(
   },
 );
 
-it.each(["keyed", "unkeyed", "later unnamed message", "answered"])(
+it.each(["keyed", "unkeyed", "later unnamed message", "answered", "older last", "newer last"])(
   "does not link an exec continuation to an intervening prompt (%s)",
   async (mode) => {
     const messages = [
@@ -477,6 +477,14 @@ it.each(["keyed", "unkeyed", "later unnamed message", "answered"])(
         "Review?",
         mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
       ),
+      ...(mode === "older last" || mode === "newer last"
+        ? (mode === "older last" ? ["review", "build"] : ["build", "review"]).map((runId, index) =>
+            Object.assign(
+              turn(`end${index}`, "assistant", "I'll report back", { runId }, 4.1 + index / 10),
+              { stopReason: "stop" },
+            ),
+          )
+        : []),
       ...(mode === "answered" ? [turn("b4", "assistant", "Reviewed", { runId: "review" })] : []),
       turn("a5", "assistant", "Checking", {
         runId: "check",

@@ -1,6 +1,7 @@
 import { messageSubagentCompletions } from "../../../../src/shared/subagent-completion.js";
 import type { ChatItem, MessageGroup } from "../../lib/chat/chat-types.ts";
 import type { SlashCommandDef } from "../../lib/chat/commands.ts";
+import { userTurnRunId } from "../../lib/chat/history-message-identity.ts";
 import { hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import { projectRunFailureStreaks } from "./chat-run-failure-streaks.ts";
 import { projectSessionsYieldItems } from "./chat-sessions-yield.ts";
@@ -11,7 +12,11 @@ import { timestampAfterVisibleItems } from "./chat-thread-items.ts";
 import { transcriptRunId } from "./chat-thread-run-identity.ts";
 import { coalesceToolActivityMessages } from "./chat-tool-activity-coalesce.ts";
 import type { TranscriptSearchQuery } from "./chat-transcript-query.ts";
-import { chatItemStartsUserTurn, readProjectedContinuation } from "./chat-turn-boundary.ts";
+import {
+  assistantMessageIsDeliveredSend,
+  chatItemStartsUserTurn,
+  readProjectedContinuation,
+} from "./chat-turn-boundary.ts";
 import type { ChatReasoning } from "./tool-stream-contract.ts";
 
 export type ChatThreadDisplayProps = {
@@ -35,12 +40,17 @@ type TranscriptHistory = readonly Extract<ChatItem, { kind: "message" }>[];
 function resolveResumedRuns(history: TranscriptHistory) {
   const origins = new Map<string, string | null>();
   const pending = new Set<string>();
+  let turnRun: string | null = null;
   let current: string | undefined;
   let resuming = false;
   for (const item of history) {
     if (chatItemStartsUserTurn(item)) {
+      turnRun = pending.size === 0 ? userTurnRunId(item.message) : null;
       current = undefined;
       resuming = false;
+      continue;
+    }
+    if (assistantMessageIsDeliveredSend(item.message)) {
       continue;
     }
     resuming ||= Boolean(readProjectedContinuation(item.message));
@@ -53,11 +63,13 @@ function resolveResumedRuns(history: TranscriptHistory) {
       continue;
     }
     if (resuming && current !== runId && !origins.has(runId)) {
-      const competing = pending.size > (current && pending.has(current) ? 1 : 0);
-      origins.set(runId, !competing && current ? current : null);
+      origins.set(runId, current === turnRun ? turnRun : null);
     }
     resuming = false;
     current = origins.get(runId) ?? runId;
+    if (current !== turnRun) {
+      turnRun = null;
+    }
     if (hasTerminalRunOutcome(item.message, runId)) {
       pending.delete(current);
     } else {
