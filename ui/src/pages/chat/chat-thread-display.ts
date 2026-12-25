@@ -1,7 +1,9 @@
+import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import { messageSubagentCompletions } from "../../../../src/shared/subagent-completion.js";
 import type { ChatItem, MessageGroup } from "../../lib/chat/chat-types.ts";
 import type { SlashCommandDef } from "../../lib/chat/commands.ts";
 import { userTurnRunId } from "../../lib/chat/history-message-identity.ts";
+import { extractToolCardsCached } from "../../lib/chat/tool-cards.ts";
 import { hasTerminalRunOutcome } from "./chat-assistant-reply.ts";
 import { projectRunFailureStreaks } from "./chat-run-failure-streaks.ts";
 import { projectSessionsYieldItems } from "./chat-sessions-yield.ts";
@@ -40,25 +42,50 @@ type TranscriptHistory = readonly Extract<ChatItem, { kind: "message" }>[];
 function resolveResumedRuns(history: TranscriptHistory) {
   const origins = new Map<string, string | null>();
   const pending = new Set<string>();
+  const launches = new Map<string | null, Set<string>>();
+  let promptCount = 0;
   let turnRun: string | null = null;
   let current: string | undefined;
-  let resuming = false;
+  let resuming: ReturnType<typeof readProjectedContinuation>;
   for (const item of history) {
     if (chatItemStartsUserTurn(item)) {
       const prompt = userTurnRunId(item.message);
       turnRun = pending.size === 0 ? prompt : null;
       if (prompt) {
+        promptCount++;
         pending.add(prompt);
       }
       current = undefined;
-      resuming = false;
+      resuming = undefined;
       continue;
     }
     if (assistantMessageIsDeliveredSend(item.message)) {
       continue;
     }
-    resuming ||= Boolean(readProjectedContinuation(item.message));
+    resuming ??= readProjectedContinuation(item.message);
     const runId = transcriptRunId(item.message);
+    if (!resuming) {
+      for (const tool of extractToolCardsCached(item.message)) {
+        if (tool.name !== "exec") {
+          continue;
+        }
+        const owner = tool.runId ?? runId ?? current ?? turnRun;
+        const origin = owner && (origins.get(owner) ?? owner);
+        const calls = launches.get(origin) ?? new Set<string>();
+        const key = tool.callId ?? tool.id;
+        const status = asNullableRecord(tool.details)?.status;
+        if (status === "completed" || status === "failed") {
+          calls.delete(key);
+        } else {
+          calls.add(key);
+        }
+        if (calls.size) {
+          launches.set(origin, calls);
+        } else {
+          launches.delete(origin);
+        }
+      }
+    }
     if (!runId) {
       const candidate = current ?? turnRun;
       if (candidate && hasTerminalRunOutcome(item.message, candidate)) {
@@ -69,9 +96,14 @@ function resolveResumedRuns(history: TranscriptHistory) {
       continue;
     }
     if (resuming && current !== runId && !origins.has(runId)) {
-      origins.set(runId, current === turnRun ? turnRun : null);
+      const supported =
+        resuming !== "exec" ||
+        (launches.size === 0
+          ? promptCount === 1
+          : launches.size === 1 && current && launches.has(current));
+      origins.set(runId, supported && current === turnRun ? turnRun : null);
     }
-    resuming = false;
+    resuming = undefined;
     current = origins.get(runId) ?? runId;
     if (current !== turnRun) {
       turnRun = null;

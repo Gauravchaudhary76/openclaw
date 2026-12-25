@@ -349,13 +349,13 @@ export function groupPreparedChatMessages(
       if (
         !source ||
         !author ||
-        (source.key === directAnswer?.promptKey && runId === directAnswer.runId)
+        (source.key === directAnswer?.promptKey && (!runId || runId === directAnswer.runId))
       ) {
         continue;
       }
       directAnswer =
         (persistedMessageEntryId(source.message) ?? source.key) === item.replyPreviousMessageId
-          ? { promptKey: source.key, runId }
+          ? { promptKey: source.key, runId: runId ?? userTurnRunId(source.message) ?? undefined }
           : undefined;
       item.replyToMessage = source;
       item.replyToSender = author;

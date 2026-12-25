@@ -473,10 +473,25 @@ it.each([
   "older last",
   "newer last",
   "queued",
+  "completed before interruption",
 ])("does not link an exec continuation to an intervening prompt (%s)", async (mode) => {
   const messages = [
     keyedPrompt("build"),
     ...(mode === "queued" ? [] : [turn("a3", "assistant", "Building", { runId: "build" })]),
+    ...(mode === "completed before interruption"
+      ? [
+          {
+            ...turn("job", "toolResult", "Started", { runId: "build" }, 3.2),
+            toolName: "exec",
+            toolCallId: "job",
+            details: { status: "running" },
+          },
+          {
+            ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 3.5),
+            stopReason: "stop",
+          },
+        ]
+      : []),
     turn(
       "p4",
       "user",
@@ -491,7 +506,7 @@ it.each([
           ),
         )
       : []),
-    ...(mode === "queued"
+    ...(mode === "queued" || mode === "completed before interruption"
       ? [
           {
             ...turn("prior", "assistant", "Reviewed", { runId: "review" }, 4.5),
@@ -520,14 +535,33 @@ it.each([
   expect(container.querySelector(replyName)).toBeNull();
 });
 
-it.each(["keyed", "unkeyed", "hidden", "answered"] as const)(
+it.each(["keyed", "unkeyed", "hidden", "answered", "prior command"] as const)(
   "keeps the original prompt through an exec continuation (%s)",
   async (mode) => {
     const keyed = mode !== "unkeyed";
-    const hidden = mode === "hidden" || mode === "answered";
+    const hidden = mode === "hidden" || mode === "answered" || mode === "prior command";
     const check = { runId: "check" };
     const messages = [
-      turn("p1", "user", "Earlier", bob),
+      ...(mode === "prior command"
+        ? [
+            turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
+            {
+              ...turn("call", "assistant", "", { runId: "earlier" }, 1.1),
+              stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
+            },
+            {
+              ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
+              toolName: "exec",
+              toolCallId: "done",
+              details: { status: "completed" },
+            },
+            {
+              ...turn("finished", "assistant", "Finished", { runId: "earlier" }, 1.3),
+              stopReason: "stop",
+            },
+          ]
+        : [turn("p1", "user", "Earlier", bob)]),
       keyedPrompt("build"),
       ...(hidden
         ? [
@@ -589,20 +623,23 @@ it.each(["keyed", "unkeyed", "hidden", "answered"] as const)(
   },
 );
 
-it("keeps a direct answer unlabeled across tool activity without a run ID", async () => {
-  const messages = [
-    turn("p1", "user", "Earlier", bob),
-    turn("p2", "user", "Ready?", alice),
-    turn("a3", "assistant", "Checking"),
-    { ...turn("t4", "toolResult", "Passed"), toolName: "exec", toolCallId: "check" },
-    turn("a5", "assistant", "Ready"),
-  ];
-  const { container, start } = threadView(replyProps(messages, { showToolCalls: true }));
-  await start();
-  expectEntryText(container, "a3", "Checking");
-  expectEntryText(container, "a5", "Ready");
-  expect(container.querySelector(replyName)).toBeNull();
-});
+it.each([false, true])(
+  "keeps a direct answer unlabeled across tool activity with an unkeyed final (keyed start: %s)",
+  async (keyed) => {
+    const messages = [
+      turn("p1", "user", "Earlier", bob),
+      turn("p2", "user", "Ready?", keyed ? { ...alice, idempotencyKey: "check:user" } : alice),
+      turn("a3", "assistant", "Checking", keyed ? { runId: "check" } : {}),
+      { ...turn("t4", "toolResult", "Passed"), toolName: "exec", toolCallId: "check" },
+      turn("a5", "assistant", "Ready"),
+    ];
+    const { container, start } = threadView(replyProps(messages, { showToolCalls: true }));
+    await start();
+    expectEntryText(container, "a3", "Checking");
+    expectEntryText(container, "a5", "Ready");
+    expect(container.querySelector(replyName)).toBeNull();
+  },
+);
 
 it("keeps one reply header when a context handoff is recorded after commentary starts", async () => {
   const run = { runId: "run-a" };
