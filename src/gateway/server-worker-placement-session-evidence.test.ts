@@ -47,7 +47,9 @@ import { withEnvAsync } from "../test-utils/env.js";
 import { observeMainThreadFs } from "../test-utils/main-thread-fs-spies.test-support.js";
 import { observeMainThreadSql } from "../test-utils/main-thread-sql-spies.test-support.js";
 import { createDesktopSessionRegistry } from "./desktop/session-registry.js";
+import { createGatewayWorkerPlacementReclaimBarriers } from "./server-worker-placement-reclaim.js";
 import { createWorkerPlacementSessionEvidenceResolver as createResolver } from "./server-worker-placement-session-evidence.js";
+import { loadWorkerPlacementSessionRuntimeModule } from "./server-worker-placement-session-target.js";
 import * as sessionStoreKey from "./session-store-key.js";
 import { REQUEST } from "./worker-environments/placement-dispatch-test-fixtures.js";
 import { createHarness } from "./worker-environments/placement-dispatch-test-harness.js";
@@ -152,6 +154,109 @@ describe("worker placement session evidence", () => {
         } finally {
           statements.restore();
         }
+      }),
+  );
+
+  it.each([undefined, "1m"])(
+    "reclaims a rolled-over base placement through the Gateway barriers without draining its successor (suspendAfter: %s)",
+    (suspendAfter) =>
+      withEvidenceState(async (stateDir) => {
+        setRuntimeConfigSnapshot({});
+        const base = { ...REQUEST, sessionKey: "agent:main:cron:job" };
+        const run = { ...base, sessionKey: `${base.sessionKey}:run:${base.sessionId}` };
+        const successor = { ...base, sessionId: "later" };
+        await writeSession(run, {
+          worktree: { id: "old-tree", branch: "test", repoRoot: stateDir },
+          cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+        });
+        await writeSession(successor);
+        const database = openOpenClawStateDatabase();
+        const startedAt = Date.now();
+        const placements = createWorkerSessionPlacementStore({ database, now: () => startedAt });
+        const cancel = vi.fn<
+          Parameters<typeof createGatewayWorkerPlacementReclaimBarriers>[0]["cancelSessionWork"]
+        >(async () => {});
+        const warn = vi.fn();
+        const runtime = await loadWorkerPlacementSessionRuntimeModule();
+        const barriers = createGatewayWorkerPlacementReclaimBarriers({
+          placements,
+          loadSessionRuntime: async () => ({
+            ...runtime,
+            managedWorktrees: {
+              findLiveByOwner: async () => ({
+                id: "old-tree",
+                ownerId: run.sessionKey,
+                path: stateDir,
+              }),
+            },
+          }),
+          cancelSessionWork: cancel,
+          revokeSessionAuthority: vi.fn(),
+        });
+        const harness = await createHarness(database, placements, {
+          workspacePath: stateDir,
+          ...barriers,
+        });
+        const active = await harness.service.dispatch(base);
+        const evidence = await resolvePlacementEvidence(active);
+        expect(evidence).toMatchObject({
+          kind: "retained-cron",
+          sessionKey: run.sessionKey,
+        });
+        const idle = createWorkerPlacementIdleSweep({
+          placements,
+          environments: harness.environments,
+          dispatch: harness.service,
+          loadSessionRuntime: loadWorkerPlacementSessionRuntimeModule,
+          reportChanges: (operation) => operation(),
+          getConfig: () => ({
+            cloudWorkers: { profiles: { [REQUEST.profileId]: { provider: "fake", suspendAfter } } },
+          }),
+          info: vi.fn(),
+          warn,
+        });
+        const retirement = createPlacementSessionRetirement({
+          placements,
+          environments: harness.environments,
+          forceDestroyEnvironment: vi.fn(),
+          createSessionEvidenceResolver: createResolver,
+          reportChanges: (operation) => operation(),
+          warn,
+          reclaimRetainedCron: idle.reclaimRetainedCron,
+        });
+        if (suspendAfter) {
+          await retirement.reconcile();
+          expect(cancel).not.toHaveBeenCalled();
+          expect((await placements.getAsync(base.sessionId))?.state).toBe("active");
+        }
+        using clock = vi.spyOn(Date, "now");
+        clock.mockReturnValue(startedAt + 60_001);
+        if (typeof evidence !== "object" || active.state !== "active") {
+          throw new Error("Expected active retained cron");
+        }
+        await idle.reclaimRetainedCron(active, {
+          ...evidence,
+          storePath: path.join(stateDir, "wrong.sqlite"),
+        });
+        expect(cancel).not.toHaveBeenCalled();
+        expect((await placements.getAsync(base.sessionId))?.state).toBe("active");
+        warn.mockClear();
+        await retirement.reconcile();
+        expect(warn).not.toHaveBeenCalled();
+        expect(await placements.getAsync(base.sessionId)).toMatchObject({
+          state: "reclaimed",
+          sessionKey: base.sessionKey,
+        });
+        expect(cancel).toHaveBeenCalled();
+        for (const call of cancel.mock.calls) {
+          expect(call[0]).toMatchObject({
+            sessionId: run.sessionId,
+            sessionKeys: expect.arrayContaining([run.sessionKey]),
+          });
+          expect(call[0].sessionKeys).not.toContain(base.sessionKey);
+        }
+        expect(sessionAccessor.loadSessionEntry(base)?.sessionId).toBe(successor.sessionId);
+        expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe(run.sessionId);
       }),
   );
 

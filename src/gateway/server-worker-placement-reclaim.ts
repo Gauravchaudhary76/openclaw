@@ -36,17 +36,21 @@ type WorkerPlacementReclaimBarrierParams = {
 export function createGatewayWorkerPlacementReclaimBarriers(
   params: WorkerPlacementReclaimBarrierParams,
 ): WorkerPlacementReclaimBarriers {
-  const resolveLifecycleContext = async ({
-    sessionId,
-    sessionKey,
-    agentId,
-  }: WorkerPlacementReclaimRequest) => {
+  const resolveLifecycleContext = async (
+    { sessionId, sessionKey, agentId }: WorkerPlacementReclaimRequest,
+    expectedStorePath?: string,
+  ) => {
     const sessionRuntime = await params.loadSessionRuntime();
     const config = getRuntimeConfig();
     const target = await resolveWorkerPlacementSessionStoreTarget(sessionRuntime, config, {
       sessionKey,
       agentId,
     });
+    if (expectedStorePath !== undefined && target.storePath !== expectedStorePath) {
+      throw new WorkerDispatchTargetChangedError(
+        `Session ${sessionKey} changed before cloud worker stop. Retry.`,
+      );
+    }
     const assertRoutingCurrent = captureSessionMutationRouting(
       config,
       () =>
@@ -202,14 +206,18 @@ export function createGatewayWorkerPlacementReclaimBarriers(
 
   const runReclaimPreparation: WorkerPlacementReclaimBarriers["runReclaimPreparation"] = async ({
     sessionId,
-    sessionKey,
+    sessionKey: placementKey,
     agentId,
     authorize,
     beforeDrain,
     pendingOperations,
     run,
   }) => {
-    using context = await resolveLifecycleContext({ sessionId, sessionKey, agentId });
+    const sessionKey = beforeDrain?.retainedCron?.sessionKey ?? placementKey;
+    using context = await resolveLifecycleContext(
+      { sessionId, sessionKey, agentId },
+      beforeDrain?.retainedCron?.storePath,
+    );
     const { sessionRuntime, target, readCurrentTarget, lifecycleIdentities, cancelAndDrain } =
       context;
     const entry = sessionRuntime.resolveCanonicalSessionEntryFromStoreKeys(
@@ -296,18 +304,18 @@ export function createGatewayWorkerPlacementReclaimBarriers(
 
   const runReclaimBarrier: WorkerPlacementReclaimBarriers["runReclaimBarrier"] = async ({
     sessionId,
-    sessionKey,
+    sessionKey: placementKey,
     agentId,
     authorize,
     beforeDrain,
     begin,
     reclaim,
   }) => {
-    using context = await resolveLifecycleContext({
-      sessionId,
-      sessionKey,
-      agentId,
-    });
+    const sessionKey = beforeDrain?.retainedCron?.sessionKey ?? placementKey;
+    using context = await resolveLifecycleContext(
+      { sessionId, sessionKey, agentId },
+      beforeDrain?.retainedCron?.storePath,
+    );
     const { sessionRuntime, target, lifecycleIdentities, cancelAndDrain } = context;
     const resolveReclaimTarget = () =>
       resolveWorkerPlacementSessionTarget({

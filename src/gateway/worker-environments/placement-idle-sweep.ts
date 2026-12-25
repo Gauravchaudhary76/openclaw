@@ -92,7 +92,10 @@ export function createWorkerPlacementIdleSweep(options: {
         sessionKey: placement.sessionKey,
         agentId: placement.agentId,
       };
-      const hasSessionWork = await getSessionWorkAdmissionCheck?.(request, signal);
+      const hasSessionWork = await getSessionWorkAdmissionCheck?.(
+        cron ? { ...request, sessionKey: cron.sessionKey } : request,
+        signal,
+      );
       if (signal?.aborted || options.isStopping?.()) {
         return;
       }
@@ -128,7 +131,7 @@ export function createWorkerPlacementIdleSweep(options: {
             throw new WorkerPlacementAutoSuspendBusyError();
           }
         },
-        { assertCurrent },
+        { assertCurrent, retainedCron: cron },
       );
       if (cron) {
         beforeDrain();
@@ -180,7 +183,9 @@ export function createWorkerPlacementIdleSweep(options: {
         !environment ||
         environment.retention ||
         !profile ||
-        profile.suspendAfter ||
+        (profile.suspendAfter &&
+          (placement.sessionKey === evidence.sessionKey ||
+            Date.now() - placement.updatedAtMs < parseDurationMs(profile.suspendAfter))) ||
         signal?.aborted ||
         options.isStopping?.() ||
         options.hasDesktopSession?.(placement.environmentId, placement.activeOwnerEpoch) ||
@@ -199,7 +204,7 @@ export function createWorkerPlacementIdleSweep(options: {
       ) {
         return;
       }
-      await reclaim(placement, environment.profileId, undefined, signal, evidence);
+      await reclaim(placement, environment.profileId, profile.suspendAfter, signal, evidence);
     },
     async sweep(signal?: AbortSignal): Promise<void> {
       if (signal?.aborted || options.isStopping?.()) {

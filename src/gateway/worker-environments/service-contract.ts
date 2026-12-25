@@ -303,6 +303,7 @@ export type WorkerPlacementReclaimSource = WorkerPlacementCancellationTarget &
 export type WorkerPlacementReclaimSourceCheck = ((
   predecessor?: WorkerPlacementReclaimSource,
 ) => void) & {
+  retainedCron?: { sessionKey: string; storePath: string };
   assertCurrent?: WorkerPlacementAuthorization;
 };
 
