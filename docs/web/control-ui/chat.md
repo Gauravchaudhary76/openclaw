@@ -149,15 +149,14 @@ cache**, such as `warm for 2:30` or `expired`. `/usage` reports the same.
 
 ### Send a recording
 
-Models marked **Audio input** in the model picker can listen to a recording. Drop a WAV or
-MP3 file into Chat or New session. If the model does not support audio, or the files total
-more than 16 MiB, they are sent as [ordinary files](/nodes/audio).
+Drop WAV or MP3 files into Chat or New session. Models marked **Audio input** can listen.
+Otherwise, or above 16 MiB total, Chat sends [ordinary files](/nodes/audio).
 
-To record with the microphone, turn on **Settings → Labs → Audio recordings** (off by
-default):
+Enable **Settings → Labs → Audio recordings** (off by default) to use the microphone
+or let agents [read local recordings](/tools#listen-to-a-local-recording).
 
-- **Record audio** starts a clip. **Send** it while recording, stop to review it first, or press **Escape** to discard it.
-- If the model does not support audio, you get **Dictation** instead, which turns speech into text you can edit.
+- **Record audio** starts a clip. **Send** while recording, stop to review, or press **Escape** to discard.
+- Without audio input, **Dictation** turns speech into editable text instead.
 
 The model gets the sound and your typed text, not the captions. Choose who creates captions
 in **Settings → Talk → Voice notes**. **Automatic** can use a local transcriber.
