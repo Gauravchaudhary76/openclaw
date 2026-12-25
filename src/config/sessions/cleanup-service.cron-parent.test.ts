@@ -318,3 +318,59 @@ it.each([
     );
   }),
 );
+
+it("keeps the previewed cron parent for one pass when an earlier store evicts an archived link", () =>
+  withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+    const cfg = {
+      agents: { entries: { main: {}, research: {} }, ownership: "explicit" as const },
+      session: {
+        maintenance: {
+          mode: "warn" as const,
+          pruneAfter: "30d",
+          maxDiskBytes: 1,
+          highWaterBytes: 1,
+        },
+      },
+    };
+    setRuntimeConfigSnapshot(cfg, cfg);
+    const store = (agentId: string) => ({
+      agentId,
+      storePath: path.join(state.sessionsDir(agentId), "sessions.json"),
+    });
+    const main = store("main"),
+      research = store("research");
+    const parent = { ...research, sessionKey: "agent:research:cron:check:run:old" },
+      child = { ...main, sessionKey: "agent:main:dashboard:child" },
+      leaf = { ...main, sessionKey: "agent:main:dashboard:open" };
+    const now = Date.now();
+    await seed(parent, { sessionId: "old", updatedAt: now - 31 * day });
+    await seed(child, {
+      sessionId: "child",
+      updatedAt: now - 3 * day,
+      spawnedBy: parent.sessionKey,
+      parentSessionId: "old",
+      archivedAt: now - 2 * day,
+      archiveReason: "active-session-cap",
+    });
+    await seed(leaf, {
+      sessionId: "open",
+      updatedAt: now,
+      spawnedBy: child.sessionKey,
+      parentSessionId: "child",
+    });
+    const run = (dryRun: boolean) =>
+      runSessionsCleanup({
+        cfg,
+        opts: { enforce: true, dryRun, allAgents: true },
+        targets: [main, research],
+      });
+    const preview = (await run(true)).previewResults;
+    const applied = (await run(false)).appliedSummaries;
+    expect(preview[1]?.summary.pruned).toBe(0);
+    expect(applied[1]?.pruned).toBe(0);
+    expect(applied[0]?.diskBudget?.removedEntries).toBe(1);
+    expect(loadSessionEntry(child)).toBeUndefined();
+    expect(loadSessionEntry(leaf)).toBeDefined();
+    expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+    expect((await run(true)).previewResults[1]?.staleKeys).toEqual(new Set([parent.sessionKey]));
+  }));

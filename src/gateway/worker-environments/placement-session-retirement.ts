@@ -31,6 +31,11 @@ type PlacementSessionRetirementDeps = {
     | "retireSessionPlacementAsync"
   >;
   environments: Pick<WorkerEnvironmentService, "get">;
+  reclaimRetainedCron?: (
+    placement: Extract<WorkerSessionPlacementRecord, { state: "active" }>,
+    evidence: Extract<PlacementSessionEvidence, { kind: "retained-cron" }>,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   forceDestroyEnvironment: (
     environmentId: string,
     onCleanupError?: (error: unknown) => void,
@@ -158,12 +163,19 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
           return true;
         }
         if (
-          !retirableState(current) ||
+          current.turnClaim ||
           facts.pendingResult ||
           facts.move ||
           current.sessionKey !== placement.sessionKey ||
           current.agentId !== placement.agentId
         ) {
+          return false;
+        }
+        if (current.state === "active") {
+          await deps.reclaimRetainedCron?.(current, evidence, signal);
+          return false;
+        }
+        if (!retirableState(current)) {
           return false;
         }
         const { retireIdleCronRunPlacement } =

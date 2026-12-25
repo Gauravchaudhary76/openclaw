@@ -14,6 +14,7 @@ export type SessionChildPreview = (
 
 export async function collectSessionAncestors(params: {
   childPreview?: SessionChildPreview;
+  evictedChildren?: ReadonlyMap<string, readonly string[]>;
   childStores: readonly SessionStoreTarget[];
   candidates: readonly SessionEntrySummary[];
   additionalKeys?: readonly string[];
@@ -34,10 +35,31 @@ export async function collectSessionAncestors(params: {
     seen.add(key);
   }
   const parents = new Map<string, Set<string>>();
+  const visit = (sessionKey: string, parent: string, open: boolean) => {
+    const links = parents.get(sessionKey);
+    if (links) {
+      links.add(parent);
+    } else {
+      parents.set(sessionKey, new Set([parent]));
+    }
+    if (open) {
+      preserveKeys.add(parent);
+    } else if (!seen.has(sessionKey)) {
+      seen.add(sessionKey);
+      pending.push(sessionKey);
+    }
+  };
   for (let offset = 0; offset < pending.length;) {
     const keys = pending.slice(offset, offset + 32);
     const batch = candidates.slice(offset, offset + keys.length);
     offset += keys.length;
+    if (params.evictedChildren?.size) {
+      for (const parent of keys) {
+        for (const child of params.evictedChildren.get(parent) ?? []) {
+          visit(child, parent, false);
+        }
+      }
+    }
     for (const target of childStores) {
       const children = await listSessionChildEntriesReadOnly(
         { ...target, env: params.env, sessionKey: "", projection: "list" },
@@ -54,18 +76,7 @@ export async function collectSessionAncestors(params: {
         if (state === "removed") {
           continue;
         }
-        const links = parents.get(sessionKey);
-        if (links) {
-          links.add(parent);
-        } else {
-          parents.set(sessionKey, new Set([parent]));
-        }
-        if (entry.archivedAt === undefined && state !== "archived") {
-          preserveKeys.add(parent);
-        } else if (!seen.has(sessionKey)) {
-          seen.add(sessionKey);
-          pending.push(sessionKey);
-        }
+        visit(sessionKey, parent, entry.archivedAt === undefined && state !== "archived");
       }
     }
   }

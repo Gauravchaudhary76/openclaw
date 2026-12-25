@@ -51,6 +51,7 @@ import { createWorkerPlacementSessionEvidenceResolver as createResolver } from "
 import * as sessionStoreKey from "./session-store-key.js";
 import { REQUEST } from "./worker-environments/placement-dispatch-test-fixtures.js";
 import { createHarness } from "./worker-environments/placement-dispatch-test-harness.js";
+import { createWorkerPlacementIdleSweep } from "./worker-environments/placement-idle-sweep.js";
 import type { WorkerSessionPlacementRecord } from "./worker-environments/placement-record.js";
 import { createPlacementSessionRetirement } from "./worker-environments/placement-session-retirement.js";
 import { createWorkerSessionPlacementStore } from "./worker-environments/placement-store.js";
@@ -153,6 +154,94 @@ describe("worker placement session evidence", () => {
         }
       }),
   );
+
+  it("saves a settled cron workspace after desktop use without profile suspension", () =>
+    withEvidenceState(async (stateDir) => {
+      setRuntimeConfigSnapshot({});
+      const run = { ...REQUEST, sessionKey: `agent:main:cron:job:run:${REQUEST.sessionId}` };
+      await writeSession(run, {
+        cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+      });
+      const database = openOpenClawStateDatabase();
+      const placements = createWorkerSessionPlacementStore({ database, now: () => 1000 });
+      const workspaceOperations = createWorkerWorkspaceOperationCoordinator();
+      const harness = await createHarness(database, placements, {
+        workspacePath: stateDir,
+        workspaceOperations,
+      });
+      const active = await harness.service.dispatch(run);
+      const desktop = createDesktopSessionRegistry();
+      const warn = vi.fn();
+      const idle = createWorkerPlacementIdleSweep({
+        placements,
+        environments: harness.environments,
+        hasDesktopSession: desktop.hasSession,
+        isWorkspaceBusy: workspaceOperations.isBusy,
+        dispatch: harness.service,
+        reportChanges: (operation) => operation(),
+        getConfig: () => ({
+          cloudWorkers: { profiles: { [REQUEST.profileId]: { provider: "fake" } } },
+        }),
+        info: vi.fn(),
+        warn,
+      });
+      const destroy = vi.fn();
+      const retirement = createPlacementSessionRetirement({
+        placements,
+        environments: harness.environments,
+        forceDestroyEnvironment: destroy,
+        createSessionEvidenceResolver: createResolver,
+        reportChanges: (operation) => operation(),
+        warn,
+        reclaimRetainedCron: idle.reclaimRetainedCron,
+      });
+      await desktop.activate({
+        sourceKey: active.environmentId,
+        ownerEpoch: active.activeOwnerEpoch,
+      });
+      try {
+        using reads = vi.spyOn(deliveryQueue, "loadPendingSessionDeliveries");
+        await retirement.reconcile();
+        await idle.sweep();
+        expect(reads).not.toHaveBeenCalled();
+        expect((await placements.getAsync(run.sessionId))?.state).toBe("active");
+        await desktop.stopAll();
+        const gate = createEnteredGate();
+        const holding = workspaceOperations.run(active.environmentId, gate.wait);
+        try {
+          await gate.entered;
+          await retirement.reconcile();
+          expect(reads).not.toHaveBeenCalled();
+          expect((await placements.getAsync(run.sessionId))?.state).toBe("active");
+        } finally {
+          gate.release();
+          await holding;
+        }
+        const context = captureOpenClawStateWorkerContext();
+        const delivery = await enqueueUnclaimedSessionDeliveryFixture(
+          { kind: "systemEvent", sessionKey: run.sessionKey, text: "resume" },
+          context,
+        );
+        await retirement.reconcile();
+        expect((await placements.getAsync(run.sessionId))?.state).toBe("active");
+        await deliveryQueue.completeSessionDelivery(delivery, context);
+        await retirement.reconcile();
+        await idle.sweep();
+        expect(warn).not.toHaveBeenCalled();
+        expect(destroy).not.toHaveBeenCalled();
+        expect((await placements.getAsync(run.sessionId))?.state).toBe("reclaimed");
+        expect(harness.log).toEqual(
+          expect.arrayContaining([
+            "workspace:reconcile",
+            "teardown:destroy",
+            "placement:reclaimed",
+          ]),
+        );
+        expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe(run.sessionId);
+      } finally {
+        await desktop.stopAll();
+      }
+    }));
 
   it.each([false, true])(
     "leaves an attached retained cron worker to idle reclaim (workspace busy: %s)",

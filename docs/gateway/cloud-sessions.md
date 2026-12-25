@@ -92,6 +92,8 @@ Two profile settings reduce cost and startup time:
 - `suspendAfter: "2h"` saves the workspace and releases the machine after the session has been idle that long. You then pay only for stored snapshots. The next message starts a replacement. Sessions with active or queued work are not suspended.
 - `settings.warmImage` saves a prepared repository as a snapshot, so later sessions start faster. It works on Linux and is on by default when the machine class is known. Set it to `false` to always start fresh.
 
+An isolated cron run can finish while a session it started stays open. Even without `suspendAfter`, OpenClaw can save the finished run’s workspace and release its machine once pending work and desktop use end. The open session stays available.
+
 See [Warm images](/gateway/cloud-workers/warm-images) and the [configuration reference](/gateway/config-cloud-workers).
 
 ## What stays with the Gateway

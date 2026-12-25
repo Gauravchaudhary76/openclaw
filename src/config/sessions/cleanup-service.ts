@@ -465,6 +465,7 @@ export async function runSessionsCleanup(params: {
   let failingTargetLifecycleCommitted = false;
   try {
     if (!opts.dryRun) {
+      const evictedChildren = targets.length > 1 ? new Map<string, string[]>() : undefined;
       for (const target of targets) {
         failingTarget = target;
         failingTargetLifecycleCommitted = false;
@@ -516,7 +517,7 @@ export async function runSessionsCleanup(params: {
                   params.commitGuard?.();
                 },
                 activeSessionKey: opts.activeKey,
-                maintenanceInventory: { cfg, targets },
+                maintenanceInventory: { cfg, targets, evictedChildren },
                 maintenanceOverride: {
                   ...maintenance,
                   mode,
@@ -554,6 +555,7 @@ export async function runSessionsCleanup(params: {
             owner.assertCurrent();
             const removedSessionKeys = new Set(lifecycleResult.removedSessionKeys);
             const appliedDiskBudget = await enforceSqliteSessionHistoryDiskBudget({
+              evictedChildren,
               agentId: target.agentId,
               storePath: target.storePath,
               mode,

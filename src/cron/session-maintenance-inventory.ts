@@ -195,6 +195,7 @@ export async function withCronRunMaintenance(
     stores: readonly SessionStoreTarget[];
     ancestry?: ReturnType<typeof watchSessionAncestry>;
     childPreview?: SessionChildPreview;
+    evictedChildren?: ReadonlyMap<string, readonly string[]>;
   },
   consume: (inventory: {
     deletedAgents: ReadonlySet<string>;
@@ -229,6 +230,7 @@ export async function withCronRunMaintenance(
           collectSessionAncestors({
             childStores: targets,
             childPreview: params.childPreview,
+            evictedChildren: params.evictedChildren,
             candidates,
             additionalKeys,
             env: params.env,

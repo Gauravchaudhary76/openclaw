@@ -200,6 +200,7 @@ export type CleanupSessionInventory = {
   cfg: OpenClawConfig;
   targets: readonly SessionStoreTarget[];
   childPreview?: SessionChildPreview;
+  evictedChildren?: ReadonlyMap<string, readonly string[]>;
 };
 
 export async function prepareCronParentPreservation(
@@ -230,6 +231,7 @@ export async function prepareCronParentPreservation(
         env: scope.env ?? process.env,
         cfg: scope.inventory?.cfg,
         childPreview: scope.inventory?.childPreview,
+        evictedChildren: scope.inventory?.evictedChildren,
         stores:
           scope.inventory?.targets ??
           (scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : []),

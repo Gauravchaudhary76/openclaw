@@ -720,6 +720,12 @@ async function enforceSessionHistoryMaintenanceForDatabase(
           usage = await measureSessionPhysicalDiskUsage(params.storePath);
           continue;
         }
+        const parent = candidate.entry.spawnedBy;
+        if (parent && params.evictedChildren) {
+          const children = params.evictedChildren.get(parent) ?? [];
+          children.push(candidate.sessionKey);
+          params.evictedChildren.set(parent, children);
+        }
         removedEntries += 1;
         deletedSessionEntries += 1;
         const pageDiagnostics: SqliteSessionArchivePruningDiagnostics = {
