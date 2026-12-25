@@ -13,7 +13,12 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "../config/runtime-snapshot.js";
+import * as sessionAccessor from "../config/sessions/session-accessor.js";
 import { loadSessionEntry, upsertSessionEntryCore } from "../config/sessions/session-accessor.js";
+import * as childReads from "../config/sessions/session-entry-children-read.js";
+import * as targets from "../config/sessions/targets-runtime.js";
+import { settleQueuedSessionDelivery } from "../gateway/server-restart-sentinel.js";
+import { drainPendingSessionDelivery } from "../infra/session-delivery-queue-recovery.js";
 import * as queue from "../infra/session-delivery-queue-storage.js";
 import { SessionDeliveryDeadLetteredError } from "../infra/session-delivery-queue.records.js";
 import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
@@ -49,6 +54,55 @@ async function seedContinuation() {
 
 const withContinuation = (run: (context: QueueContext) => Promise<void>) =>
   withOpenClawTestState({ scenario: "minimal" }, async () => run(await seedContinuation()));
+
+it.each(["inventory", "children"] as const)(
+  "finalizes an acknowledged delivery while %s reads are unavailable",
+  (failure) =>
+    withContinuation(async (context) => {
+      const id = await enqueueUnclaimedSessionDeliveryFixture(
+        {
+          kind: "agentTurn",
+          sessionKey: exact.sessionKey,
+          message: "generated image ready",
+          messageId: "cron-image",
+          expectedMediaUrls: ["/tmp/synthetic-image.png"],
+        },
+        context,
+      );
+      const unavailable = new Error("store unavailable");
+      const read =
+        failure === "inventory"
+          ? vi
+              .spyOn(targets, "resolveAllAgentSessionStoreTargetsAsync")
+              .mockRejectedValueOnce(unavailable)
+          : vi
+              .spyOn(childReads, "listSessionChildEntriesReadOnly")
+              .mockRejectedValueOnce(unavailable);
+      const deliver = vi.fn(async () => {});
+      await drainPendingSessionDelivery({
+        id,
+        queueContext: context,
+        deliver,
+        onSettled: settleQueuedSessionDelivery,
+        logLabel: "test",
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+      expect(deliver).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalled();
+      expect(await queue.loadPendingSessionDeliveries(context)).toEqual([]);
+      expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
+      await removeIdle(exact.sessionKey, undefined, context);
+      expect(loadSessionEntry(exact)).toBeUndefined();
+    }),
+);
+
+it("reports deletion failures after ancestry checks succeed", () =>
+  withContinuation(async (context) => {
+    const failure = new Error("write failed");
+    vi.spyOn(sessionAccessor, "deleteSessionEntryLifecycle").mockRejectedValueOnce(failure);
+    await expect(removeIdle(exact.sessionKey, undefined, context)).rejects.toBe(failure);
+    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
+  }));
 
 it("defers idle deletion while a possible child store is closing", () =>
   withContinuation(async (context) => {

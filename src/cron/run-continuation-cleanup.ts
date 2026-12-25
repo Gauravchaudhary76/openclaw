@@ -78,7 +78,8 @@ export async function removeCronRunContinuationSessionIfIdle(
   await withIdleCronRun(
     { sessionKey, sessionId: original.sessionId, storePath, context, settledDeliveryId },
     async (assertIdle) => {
-      await withCronRunMaintenance(
+      let deletionStarted = false;
+      return withCronRunMaintenance(
         {
           stores: [{ agentId, storePath }],
           env: context.environment,
@@ -92,6 +93,7 @@ export async function removeCronRunContinuationSessionIfIdle(
           if (parents.has(sessionKey)) {
             return;
           }
+          deletionStarted = true;
           await deleteSessionEntryLifecycle({
             agentId,
             env: context.environment,
@@ -109,8 +111,13 @@ export async function removeCronRunContinuationSessionIfIdle(
             target: { canonicalKey: sessionKey, storeKeys: [sessionKey] },
           });
         },
-      );
-      return true;
+      ).catch((error: unknown) => {
+        if (deletionStarted) {
+          throw error;
+        }
+        assertCurrent();
+        return false;
+      });
     },
   );
 }
