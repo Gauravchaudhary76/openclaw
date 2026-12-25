@@ -3,9 +3,13 @@ import { assertSubagentReadContext } from "../agents/subagents/registry/subagent
 import { getRuntimeConfig } from "../config/config.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import { deleteSessionEntryLifecycle } from "../config/sessions/session-accessor.js";
-import { readSessionEntriesFromStoreInWorker } from "../config/sessions/session-entry-read-runtime.js";
+import {
+  readSessionEntriesFromStoreInWorker,
+  withSessionEntriesFromStoreInWorker,
+} from "../config/sessions/session-entry-read-runtime.js";
 import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js";
 import type { SessionEntry } from "../config/sessions/types.js";
+import { racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { getAgentEventLifecycleGeneration } from "../infra/agent-events.js";
 import { loadPendingSessionDeliveries } from "../infra/session-delivery-queue-storage.js";
 import { resolveAgentIdFromSessionKey } from "../routing/session-key.js";
@@ -118,13 +122,15 @@ async function withIdleCronRun(
     storePath: string;
     context: OpenClawStateWorkerContext;
     settledDeliveryId?: string;
+    signal?: AbortSignal;
   },
   consume: (assertIdle: () => void) => Promise<boolean>,
 ) {
-  const { sessionKey, sessionId, storePath, context, settledDeliveryId } = params;
+  const { sessionKey, sessionId, storePath, context, settledDeliveryId, signal } = params;
   const assertCurrent = () => assertSubagentReadContext(context);
   return runSessionMutation({
     diagnosticLabel: "cron-cleanup",
+    signal,
     scope: storePath,
     identities: [sessionKey, sessionId],
     run: async () => {
@@ -134,7 +140,11 @@ async function withIdleCronRun(
       ) {
         return false;
       }
-      const pendingSessionDeliveries = await loadPendingSessionDeliveries(context);
+      const pendingSessionDeliveries = await racePromiseWithAbortSignal(
+        () => loadPendingSessionDeliveries(context),
+        signal,
+        (aborted) => aborted.reason,
+      );
       if (
         hasPendingGeneratedMediaTaskForSessionKey(sessionKey) ||
         pendingSessionDeliveries.some(
@@ -147,7 +157,11 @@ async function withIdleCronRun(
       ) {
         return false;
       }
-      const descendants = await prepareCronDescendantDeletion([sessionKey], context);
+      const descendants = await racePromiseWithAbortSignal(
+        () => prepareCronDescendantDeletion([sessionKey], context),
+        signal,
+        (aborted) => aborted.reason,
+      );
       assertCurrent();
       if (descendants.hasUnsettled(sessionKey)) {
         return false;
@@ -169,7 +183,9 @@ export async function retireIdleCronRunPlacement(
   sessionKey: string,
   sessionId: string,
   retire: (assertIdle: () => void) => Promise<boolean>,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const { baseSessionKey, runId } = parseCronRunScopeSuffix(sessionKey);
   if (!baseSessionKey || !runId) {
     return false;
@@ -180,26 +196,35 @@ export async function retireIdleCronRunPlacement(
     agentId,
     env: context.environment,
   });
-  return withIdleCronRun({ sessionKey, sessionId, storePath, context }, async (assertIdle) => {
-    const { entries } = await readSessionEntriesFromStoreInWorker({
-      agentId,
-      storePath,
-      sessionKeys: [sessionKey, baseSessionKey],
-      env: context.environment,
-      projection: "list",
-    });
-    const run = entries.find((row) => row.sessionKey === sessionKey)?.entry;
-    const base = entries.find((row) => row.sessionKey === baseSessionKey)?.entry;
-    if (
-      !run ||
-      run.sessionId !== sessionId ||
-      !base ||
-      base.sessionId === sessionId ||
-      !canRemoveCronRunContinuation(run.cronRunContinuation)
-    ) {
-      return false;
-    }
-    assertIdle();
-    return retire(assertIdle);
-  });
+  return withIdleCronRun(
+    { sessionKey, sessionId, storePath, context, signal },
+    async (assertIdle) => {
+      const { entries } = await withSessionEntriesFromStoreInWorker(
+        {
+          agentId,
+          storePath,
+          sessionKeys: [sessionKey, baseSessionKey],
+          env: context.environment,
+          projection: "sharing",
+        },
+        async (read) => read.result,
+        true,
+        undefined,
+        signal,
+      );
+      signal?.throwIfAborted();
+      const run = entries.find((row) => row.sessionKey === sessionKey)?.entry;
+      const base = entries.find((row) => row.sessionKey === baseSessionKey)?.entry;
+      if (
+        !run ||
+        run.sessionId !== sessionId ||
+        base?.sessionId === sessionId ||
+        !canRemoveCronRunContinuation(run.cronRunContinuation)
+      ) {
+        return false;
+      }
+      assertIdle();
+      return retire(assertIdle);
+    },
+  );
 }

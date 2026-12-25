@@ -1,4 +1,5 @@
 import { registerSessionMaintenancePreserveKeysProvider } from "../../config/sessions/store-maintenance-preserve.js";
+import { racePromiseWithAbortSignal } from "../../infra/abort-signal.js";
 import {
   sessionChanges,
   sessionChangeScopeAffectsStoredRows,
@@ -189,7 +190,20 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
         evidence.sessionKey,
         placement.sessionId,
         async (assertIdle) => {
-          const facts = await deps.placements.prepareRuntimeRefresh(placement.sessionId);
+          const reading = deps.placements.prepareRuntimeRefresh(placement.sessionId);
+          const facts = await racePromiseWithAbortSignal(
+            reading,
+            signal,
+            (aborted) => aborted.reason,
+          ).catch((error: unknown) => {
+            if (signal?.aborted) {
+              void reading.then(
+                (late) => late.release(),
+                () => {},
+              );
+            }
+            throw error;
+          });
           try {
             const current = facts.placement;
             if (!current) {
@@ -222,6 +236,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
             facts.release();
           }
         },
+        signal,
       );
     }
     if (evidence !== "absent") {

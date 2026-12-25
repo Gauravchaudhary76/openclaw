@@ -1,8 +1,11 @@
 import fsSync from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEnteredGate } from "../agents/entered-gate.test-support.js";
+import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import { completeSessionDelivery } from "../infra/session-delivery-queue-storage.js";
 import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
+import * as lifecycle from "../sessions/session-controller.lifecycle.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { requireNativeSqliteDatabase } from "../test-utils/native-sqlite.js";
 
@@ -146,6 +149,117 @@ describe("worker placement session evidence", () => {
         }
       }),
   );
+
+  it("withdraws queued cron retirement on drain without waiting for the active mutation", () =>
+    withEvidenceState(async () => {
+      setRuntimeConfigSnapshot({});
+      const run = localPlacement("old", "agent:main:cron:job:run:old");
+      const active = createEnteredGate();
+      const original = lifecycle.runSessionMutation;
+      const holding = original({
+        scope: resolveSessionStorePathCore(undefined, { agentId: "main" }),
+        identities: [run.sessionKey, run.sessionId],
+        diagnosticLabel: "cron-cleanup",
+        run: active.wait,
+      });
+      await active.entered;
+      const abort = new AbortController();
+      const queued = Promise.withResolvers<void>();
+      using admission = vi
+        .spyOn(lifecycle, "runSessionMutation")
+        .mockImplementationOnce((params) => {
+          const result = original(params);
+          queued.resolve();
+          return result;
+        });
+      const placements = createWorkerSessionPlacementStore({
+        database: openOpenClawStateDatabase(),
+        now: () => 1000,
+      });
+      await placements.startDispatch({
+        agentId: run.agentId,
+        sessionKey: run.sessionKey,
+        sessionId: run.sessionId,
+      });
+      const destroy = vi.fn();
+      const retirement = createPlacementSessionRetirement({
+        placements,
+        environments: { get: () => undefined },
+        forceDestroyEnvironment: destroy,
+        createSessionEvidenceResolver: async () => async () => ({
+          kind: "retained-cron",
+          sessionKey: run.sessionKey,
+        }),
+        reportChanges: (operation) => operation(),
+        warn: vi.fn(),
+      });
+      const reconciling = retirement.reconcile(abort.signal);
+      try {
+        await queued.promise;
+        expect(admission).toHaveBeenCalledOnce();
+        abort.abort();
+        const result = await Promise.race([
+          reconciling.then(() => "withdrawn"),
+          new Promise<string>((resolve) => {
+            setImmediate(() => resolve("blocked"));
+          }),
+        ]);
+        expect(result).toBe("withdrawn");
+        expect(await placements.getAsync(run.sessionId)).toMatchObject({ state: "requested" });
+        expect(destroy).not.toHaveBeenCalled();
+      } finally {
+        active.release();
+        await Promise.all([holding, reconciling]);
+      }
+    }));
+
+  it("does not treat an unreadable cron base as a removed job", () =>
+    withEvidenceState(async () => {
+      setRuntimeConfigSnapshot({});
+      const base = localPlacement("old", "agent:main:cron:job");
+      const run = localPlacement("old", `${base.sessionKey}:run:old`);
+      await writeSession(base);
+      await writeSession(run, {
+        cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+      });
+      const { db } = openOpenClawAgentDatabase({ agentId: "main" });
+      db.prepare(
+        "UPDATE session_nodes SET entry_json = ?, entry_valid = 0 WHERE session_key = ?",
+      ).run("{", base.sessionKey);
+      expect(await resolvePlacementEvidence(run)).toBe("unknown");
+    }));
+
+  it("retires an idle retained run after its job base is removed", () =>
+    withEvidenceState(async () => {
+      setRuntimeConfigSnapshot({});
+      const run = localPlacement("old", "agent:main:cron:job:run:old");
+      const child = localPlacement("child", "agent:main:dashboard:open");
+      await writeSession(run, {
+        cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+      });
+      await writeSession(child, { spawnedBy: run.sessionKey, parentSessionId: run.sessionId });
+      const placements = createWorkerSessionPlacementStore({
+        database: openOpenClawStateDatabase(),
+        now: () => 1000,
+      });
+      await placements.startDispatch({
+        agentId: run.agentId,
+        sessionKey: run.sessionKey,
+        sessionId: run.sessionId,
+      });
+      const retirement = createPlacementSessionRetirement({
+        placements,
+        environments: { get: () => undefined },
+        forceDestroyEnvironment: vi.fn(),
+        createSessionEvidenceResolver: createResolver,
+        reportChanges: (operation) => operation(),
+        warn: vi.fn(),
+      });
+      await retirement.reconcile();
+      expect(await placements.getAsync(run.sessionId)).toBeUndefined();
+      expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
+      expect(sessionAccessor.loadSessionEntry(child)?.spawnedBy).toBe(run.sessionKey);
+    }));
 
   it("retires a settled cron placement after rollover without deleting its lineage", () =>
     withEvidenceState(async () => {

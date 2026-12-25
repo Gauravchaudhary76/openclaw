@@ -237,7 +237,7 @@ export async function readPlacementSessionIdentityEvidence(
                       sessionKeys: [
                         ...new Set(runs.flatMap((run) => [run.key, run.baseSessionKey])),
                       ],
-                      projection: "list",
+                      projection: "sharing",
                     },
                     signal,
                   );
@@ -251,8 +251,7 @@ export async function readPlacementSessionIdentityEvidence(
                     if (
                       exact &&
                       exact.sessionId === group.identities[index]?.sessionId &&
-                      base &&
-                      base.sessionId !== exact.sessionId &&
+                      base?.sessionId !== exact.sessionId &&
                       marker?.basePersisted &&
                       marker.phase === "ready" &&
                       !marker.ownerRunId
