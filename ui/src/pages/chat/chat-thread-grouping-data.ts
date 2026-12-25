@@ -57,6 +57,7 @@ export type ReplyAttributionFacts = {
   people?: ReadonlySet<string>;
   prompts?: ReadonlyMap<string, number>;
   lastReplyByPromptRun?: ReadonlyMap<string, unknown>;
+  resumedRuns?: ReadonlyMap<string, string>;
 };
 
 const groupedSegments = new WeakMap<
@@ -263,7 +264,12 @@ export function groupPreparedChatMessages(
   const shared = people.size >= 2;
   const lastReplyByPromptRun = new Map<string, unknown>();
   if (replyContext.facts) {
-    Object.assign(replyContext.facts, { people, prompts: promptCounts, lastReplyByPromptRun });
+    Object.assign(replyContext.facts, {
+      people,
+      prompts: promptCounts,
+      lastReplyByPromptRun,
+      resumedRuns,
+    });
   }
 
   const states: ReplyState[] = [];

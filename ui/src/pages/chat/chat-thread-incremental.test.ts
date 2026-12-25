@@ -555,9 +555,12 @@ describe("older-page prepend reuse", () => {
       const last = build(pane, rows, {}).at(-1);
       return last?.kind === "group" ? last.replyToMessage?.message : undefined;
     };
-    expect(source("resumed-page", history)).not.toBe(ask);
     expect(source("fresh-page", [ask, ...history])).toBe(ask);
-    expect(source("resumed-page", [ask, ...history])).toBe(ask);
+    for (const cut of [0, 1, 2]) {
+      const pane = `resumed-page-${cut}`;
+      expect(source(pane, history.slice(cut)), pane).not.toBe(ask);
+      expect(source(pane, [ask, ...history]), pane).toBe(ask);
+    }
   });
 
   it("builds only an older page and its seam turns", () => {
