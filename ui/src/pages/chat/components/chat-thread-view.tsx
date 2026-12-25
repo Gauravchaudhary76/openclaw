@@ -77,10 +77,7 @@ import {
   type ChatThreadProps,
 } from "./chat-thread-interactions.ts";
 import type { ChatTranscript } from "./chat-transcript-controller.ts";
-import {
-  createReplyLinkedSenders,
-  resolveTranscriptAvatarPlacement,
-} from "./chat-transcript-identity.ts";
+import { resolveTranscriptAvatarPlacement } from "./chat-transcript-identity.ts";
 import { projectChatTranscript } from "./chat-transcript-projection.ts";
 import type { TranscriptHeader } from "./chat-transcript-session.ts";
 import { resolveAssistantDisplayAvatar } from "./chat-welcome.ts";
@@ -339,7 +336,6 @@ function ChatThreadContent(
     const thread = merge(input.props, { messages });
     return thread;
   });
-  const replyLinkedSenders = createReplyLinkedSenders(() => input.props);
   const current = createMemo(() => {
     const searchState = search().read();
     const { session } = presentation();
@@ -349,7 +345,6 @@ function ChatThreadContent(
       session,
       searchState,
       input.projectAutomations,
-      replyLinkedSenders(),
     );
     expansionVersions();
     if (projection.isEmpty || projection.isLoading) {

@@ -319,45 +319,6 @@ it.each([
   expect(last?.replyTurnSource?.message).toMatchObject({ content: `Ask ${senders.length - 1}` });
 });
 
-it.each(["roster", "history"])(
-  "counts a linked sender in the %s only once until unlink",
-  (source) => {
-    const viewer = profileKey("viewer");
-    const identity = {
-      type: "observation",
-      pluginId: "whatsapp",
-      accountId: "work",
-      senderKind: "unknown",
-      id: "alice",
-    } as const;
-    const key = sessionParticipantIdentityKey(identity);
-    const messages = [
-      ...(source === "history"
-        ? [
-            userMessage("From chat", 1000, {
-              __openclaw: { senderId: identity.id, senderIdentity: identity },
-            }),
-            assistantMessage("Received", 1001),
-          ]
-        : []),
-      profilePrompt("Status?", 1002, "viewer", "Alice"),
-      assistantMessage("Ready", 1003),
-    ];
-    const reply = (link?: string) =>
-      assistantGroups({
-        messages,
-        replyPeople: source === "roster" ? [viewer, key] : [viewer],
-        replyLocalPerson: viewer,
-        replyLinkedSenders: link ? [link] : [],
-      }).at(-1)?.replyToSender?.id;
-    expect(reply(sessionParticipantIdentityKey({ ...identity, accountId: "personal" }))).toBe(
-      "viewer",
-    );
-    expect(reply(key)).toBeUndefined();
-    expect(reply()).toBe("viewer");
-  },
-);
-
 it.each([
   { peer: "bob", shared: true },
   { peer: "viewer", shared: undefined },

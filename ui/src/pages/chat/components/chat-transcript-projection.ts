@@ -78,7 +78,6 @@ export function projectChatTranscript(
   transcript: ChatTranscriptSession,
   search = getTranscriptState(props.paneId).search.snapshot,
   projectAutomations?: AutomationProjection,
-  replyLinkedSenders?: readonly string[],
 ) {
   const state = getTranscriptState(props.paneId);
   const { actions, dependencies: actionDependencies } = createTranscriptActions(
@@ -167,7 +166,6 @@ export function projectChatTranscript(
     loading: props.loading,
     replyPeople,
     replyLocalPerson: localParticipantIdentityKey(props.userId),
-    replyLinkedSenders,
     searchOpen: search.open,
     searchQuery: search,
     skillCommands: searchFiltering ? props.skillCommands : undefined,

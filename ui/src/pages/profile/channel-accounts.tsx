@@ -1,3 +1,4 @@
+import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { SettingsRow, SettingsStatus } from "../../components/solid/settings-ui.tsx";
 import { projectCallbackOwner } from "../../lib/reactive/callback-owner.ts";
@@ -11,7 +12,24 @@ export function ChannelAccounts() {
     (publish) => new ChannelAccountsState(publish),
     (owner) => owner,
   );
-  onSettled(() => state.observe(context.gateway));
+  onSettled(() => {
+    const stop = context.gateway.subscribe((snapshot) => state.sync(snapshot));
+    const stopEvents = context.gateway.subscribeEvents((event) => {
+      if (
+        event.event === "sessions.changed" &&
+        asOptionalRecord(event.payload)?.reason === "profile-identity" &&
+        !state.busy
+      ) {
+        void state.load();
+      }
+    });
+    state.sync(context.gateway.snapshot);
+    return () => {
+      stop();
+      stopEvents();
+      state.dispose();
+    };
+  });
   const accounts = createMemo(() => view.read().accounts);
   const channelCounts = createMemo(() => {
     const counts = new Map<string, number>();

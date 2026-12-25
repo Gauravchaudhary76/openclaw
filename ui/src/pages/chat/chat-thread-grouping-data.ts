@@ -50,7 +50,6 @@ export type ReplyAttributionContext = {
   items?: ChatItem[];
   people?: readonly string[];
   localPerson?: string;
-  linkedSenders?: readonly string[];
   facts?: ReplyAttributionFacts;
 };
 
@@ -229,13 +228,6 @@ export function groupPreparedChatMessages(
       (hasForwardedSource(item) || assistantGroupIsIndependentBoundary(item))
     ) {
       state = {};
-    }
-  }
-  if (localPerson && replyContext.linkedSenders) {
-    for (const key of replyContext.linkedSenders) {
-      if (people.delete(key)) {
-        people.add(localPerson);
-      }
     }
   }
   for (const sender of untypedSenders) {
