@@ -11,7 +11,11 @@ import type { WorkerSessionPlacementStore } from "./placement-store.js";
 import { isFailedWorkerPlacementEnvironmentGone } from "./placement-target.js";
 import type { WorkerEnvironmentService } from "./service.js";
 
-export type PlacementSessionEvidence = "current" | "absent" | "unknown";
+export type PlacementSessionEvidence =
+  | "current"
+  | "absent"
+  | "unknown"
+  | { kind: "retained-cron"; sessionKey: string };
 export type PlacementSessionEvidenceResolver = (
   placement: WorkerSessionPlacementIdentity,
 ) => Promise<PlacementSessionEvidence>;
@@ -19,12 +23,17 @@ export type PlacementSessionEvidenceResolver = (
 type PlacementSessionRetirementDeps = {
   placements: Pick<
     WorkerSessionPlacementStore,
-    "getAsync" | "getManyAsync" | "listSessionIdentitiesAsync" | "retireSessionPlacementAsync"
+    | "prepareRuntimeRefresh"
+    | "getAsync"
+    | "getManyAsync"
+    | "listSessionIdentitiesAsync"
+    | "retireSessionPlacementAsync"
   >;
   environments: Pick<WorkerEnvironmentService, "get">;
   forceDestroyEnvironment: (
     environmentId: string,
     onCleanupError?: (error: unknown) => void,
+    authorize?: () => void,
   ) => Promise<unknown>;
   createSessionEvidenceResolver: (
     placements: readonly WorkerSessionPlacementIdentity[],
@@ -114,18 +123,14 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
     return true;
   };
 
-  const reconcilePlacement = async (
+  const retirePlacement = async (
     placement: WorkerSessionPlacementIdentity,
-    resolveSessionEvidence: PlacementSessionEvidenceResolver,
     signal?: AbortSignal,
+    prepared?: WorkerSessionPlacementRecord,
+    assertIdle?: () => void,
   ): Promise<boolean> => {
-    const evidence = await resolveSessionEvidence(placement);
-    signal?.throwIfAborted();
-    if (evidence !== "absent") {
-      return evidence === "current";
-    }
-
-    let current = await deps.placements.getAsync(placement.sessionId);
+    let current = prepared ?? (await deps.placements.getAsync(placement.sessionId));
+    assertIdle?.();
     signal?.throwIfAborted();
     if (!current) {
       return true;
@@ -144,11 +149,15 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       return false;
     }
     try {
-      await deps.forceDestroyEnvironment(environmentId, (error) => {
-        deps.warn(
-          `Worker placement orphan cleanup deferred for ${current?.sessionId ?? placement.sessionId}: ${String(error)}`,
-        );
-      });
+      await deps.forceDestroyEnvironment(
+        environmentId,
+        (error) => {
+          deps.warn(
+            `Worker placement orphan cleanup deferred for ${current?.sessionId ?? placement.sessionId}: ${String(error)}`,
+          );
+        },
+        ...(assertIdle ? ([assertIdle] as const) : []),
+      );
     } catch (error) {
       deps.warn(
         `Worker placement orphan teardown failed for ${current.sessionId}: ${String(error)}`,
@@ -165,6 +174,61 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
     } catch {
       return false;
     }
+  };
+
+  const reconcilePlacement = async (
+    placement: WorkerSessionPlacementIdentity,
+    resolveSessionEvidence: PlacementSessionEvidenceResolver,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    const evidence = await resolveSessionEvidence(placement);
+    signal?.throwIfAborted();
+    if (typeof evidence === "object") {
+      const { retireIdleCronRunPlacement } = await import("../../cron/run-continuation-cleanup.js");
+      return retireIdleCronRunPlacement(
+        evidence.sessionKey,
+        placement.sessionId,
+        async (assertIdle) => {
+          const facts = await deps.placements.prepareRuntimeRefresh(placement.sessionId);
+          try {
+            const current = facts.placement;
+            if (!current) {
+              return true;
+            }
+            if (
+              current.turnClaim ||
+              facts.pendingResult ||
+              facts.move ||
+              current.state === "provisioning" ||
+              current.sessionKey !== placement.sessionKey ||
+              current.agentId !== placement.agentId
+            ) {
+              return false;
+            }
+            return await retirePlacement(placement, signal, current, () => {
+              signal?.throwIfAborted();
+              facts.assertCurrent();
+              if (
+                current.environmentId &&
+                deps.environments
+                  .get(current.environmentId)
+                  ?.attachedSessionIds.some((id) => id !== current.sessionId)
+              ) {
+                throw new Error("Cron worker still hosts another session");
+              }
+              assertIdle();
+            });
+          } finally {
+            facts.release();
+          }
+        },
+      );
+    }
+    if (evidence !== "absent") {
+      return evidence === "current";
+    }
+
+    return retirePlacement(placement, signal);
   };
 
   const reconcile = async (signal?: AbortSignal): Promise<void> => {

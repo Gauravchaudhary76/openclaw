@@ -71,35 +71,9 @@ export async function removeCronRunContinuationSessionIfIdle(
   ) {
     return;
   }
-  await runSessionMutation({
-    diagnosticLabel: "cron-cleanup",
-    scope: storePath,
-    identities: [sessionKey, original.sessionId],
-    run: async () => {
-      if (
-        isCompetingSessionControllerWorkActive(storePath, [sessionKey, original.sessionId]) ||
-        hasSessionControllerQueuedWork(storePath, [sessionKey, original.sessionId])
-      ) {
-        return;
-      }
-      const pendingSessionDeliveries = await loadPendingSessionDeliveries(context);
-      if (
-        hasPendingGeneratedMediaTaskForSessionKey(sessionKey) ||
-        pendingSessionDeliveries.some(
-          (entry) =>
-            entry.sessionKey === sessionKey &&
-            entry.id !== settledDeliveryId &&
-            entry.settlementOutcome === undefined &&
-            entry.acknowledgedAt === undefined,
-        )
-      ) {
-        return;
-      }
-      const descendants = await prepareCronDescendantDeletion([sessionKey], context);
-      assertCurrent();
-      if (descendants.hasUnsettled(sessionKey)) {
-        return;
-      }
+  await withIdleCronRun(
+    { sessionKey, sessionId: original.sessionId, storePath, context, settledDeliveryId },
+    async (assertIdle) => {
       await withCronRunMaintenance(
         {
           stores: [{ agentId, storePath }],
@@ -119,12 +93,7 @@ export async function removeCronRunContinuationSessionIfIdle(
             env: context.environment,
             commitGuard: () => {
               assertAncestryCurrent();
-              if (
-                descendants.hasUnsettled(sessionKey) ||
-                hasPendingGeneratedMediaTaskForSessionKey(sessionKey)
-              ) {
-                throw new Error("cron run continuation still has unsettled background work");
-              }
+              assertIdle();
             },
             archiveTranscript: false,
             expectedEntry: original,
@@ -137,6 +106,100 @@ export async function removeCronRunContinuationSessionIfIdle(
           });
         },
       );
+      return true;
     },
+  );
+}
+
+async function withIdleCronRun(
+  params: {
+    sessionKey: string;
+    sessionId: string;
+    storePath: string;
+    context: OpenClawStateWorkerContext;
+    settledDeliveryId?: string;
+  },
+  consume: (assertIdle: () => void) => Promise<boolean>,
+) {
+  const { sessionKey, sessionId, storePath, context, settledDeliveryId } = params;
+  const assertCurrent = () => assertSubagentReadContext(context);
+  return runSessionMutation({
+    diagnosticLabel: "cron-cleanup",
+    scope: storePath,
+    identities: [sessionKey, sessionId],
+    run: async () => {
+      if (
+        isCompetingSessionControllerWorkActive(storePath, [sessionKey, sessionId]) ||
+        hasSessionControllerQueuedWork(storePath, [sessionKey, sessionId])
+      ) {
+        return false;
+      }
+      const pendingSessionDeliveries = await loadPendingSessionDeliveries(context);
+      if (
+        hasPendingGeneratedMediaTaskForSessionKey(sessionKey) ||
+        pendingSessionDeliveries.some(
+          (entry) =>
+            entry.sessionKey === sessionKey &&
+            entry.id !== settledDeliveryId &&
+            entry.settlementOutcome === undefined &&
+            entry.acknowledgedAt === undefined,
+        )
+      ) {
+        return false;
+      }
+      const descendants = await prepareCronDescendantDeletion([sessionKey], context);
+      assertCurrent();
+      if (descendants.hasUnsettled(sessionKey)) {
+        return false;
+      }
+      return consume(() => {
+        assertCurrent();
+        if (
+          descendants.hasUnsettled(sessionKey) ||
+          hasPendingGeneratedMediaTaskForSessionKey(sessionKey)
+        ) {
+          throw new Error("cron run continuation still has unsettled background work");
+        }
+      });
+    },
+  });
+}
+
+export async function retireIdleCronRunPlacement(
+  sessionKey: string,
+  sessionId: string,
+  retire: (assertIdle: () => void) => Promise<boolean>,
+) {
+  const { baseSessionKey, runId } = parseCronRunScopeSuffix(sessionKey);
+  if (!baseSessionKey || !runId) {
+    return false;
+  }
+  const context = captureOpenClawStateWorkerContext();
+  const agentId = resolveAgentIdFromSessionKey(sessionKey);
+  const storePath = resolveSessionStorePathCore(getRuntimeConfig().session?.store, {
+    agentId,
+    env: context.environment,
+  });
+  return withIdleCronRun({ sessionKey, sessionId, storePath, context }, async (assertIdle) => {
+    const { entries } = await readSessionEntriesFromStoreInWorker({
+      agentId,
+      storePath,
+      sessionKeys: [sessionKey, baseSessionKey],
+      env: context.environment,
+      projection: "list",
+    });
+    const run = entries.find((row) => row.sessionKey === sessionKey)?.entry;
+    const base = entries.find((row) => row.sessionKey === baseSessionKey)?.entry;
+    if (
+      !run ||
+      run.sessionId !== sessionId ||
+      !base ||
+      base.sessionId === sessionId ||
+      !canRemoveCronRunContinuation(run.cronRunContinuation)
+    ) {
+      return false;
+    }
+    assertIdle();
+    return retire(assertIdle);
   });
 }

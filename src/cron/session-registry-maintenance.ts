@@ -1,5 +1,5 @@
 import { getRuntimeConfig } from "../config/config.js";
-import { runSessionRegistryMaintenanceForStore } from "../config/sessions/session-registry-maintenance.js";
+import { runSessionRegistryMaintenanceForStore } from "../config/sessions.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import {
   withSessionMaintenanceInventory,

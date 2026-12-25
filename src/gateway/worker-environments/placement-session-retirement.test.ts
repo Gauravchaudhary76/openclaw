@@ -58,6 +58,7 @@ function createHarness(records: WorkerSessionPlacementRecord[]) {
   });
   const retirement = createPlacementSessionRetirement({
     placements: {
+      prepareRuntimeRefresh: vi.fn(),
       getAsync: async (sessionId) => placements.get(sessionId),
       getManyAsync: async (sessionIds) =>
         new Map([...placements].filter(([sessionId]) => sessionIds.includes(sessionId))),

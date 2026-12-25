@@ -30,11 +30,13 @@ export type PlacementSessionIdentityProbe = {
   sessionKey: string;
 };
 
+type PlacementIdentityEvidence = SessionIdentityEvidenceResult & { rolledOverCronRun?: true };
+
 export async function readPlacementSessionIdentityEvidence(
   cfg: OpenClawConfig,
   probes: readonly PlacementSessionIdentityProbe[],
   signal?: AbortSignal,
-): Promise<SessionIdentityEvidenceResult[]> {
+): Promise<PlacementIdentityEvidence[]> {
   signal?.throwIfAborted();
   const selected = captureSessionActorStorageOwner({});
   const capturedEnv = cloneEnvWithPlatformSemantics(
@@ -43,7 +45,7 @@ export async function readPlacementSessionIdentityEvidence(
       : process.env,
   );
   const env = { ...capturedEnv, OPENCLAW_STATE_DIR: resolveStateDir(capturedEnv) };
-  const results: SessionIdentityEvidenceResult[] = probes.map(() => ({ status: "absent" }));
+  const results: PlacementIdentityEvidence[] = probes.map(() => ({ status: "absent" }));
   const incognito = probes.flatMap((probe, index) =>
     isIncognitoSessionKey(probe.sessionKey) ? [{ probe, index }] : [],
   );
@@ -204,7 +206,7 @@ export async function readPlacementSessionIdentityEvidence(
             };
             assertCurrent();
             for (const [groupIndex, group] of reads.entries()) {
-              let evidence: SessionIdentityEvidenceResult[];
+              let evidence: PlacementIdentityEvidence[];
               try {
                 const reader = expectDefined(owners[groupIndex], "retained evidence reader");
                 const scope = {
@@ -255,7 +257,11 @@ export async function readPlacementSessionIdentityEvidence(
                       marker.phase === "ready" &&
                       !marker.ownerRunId
                     ) {
-                      evidence[index] = { status: "absent" };
+                      evidence[index] = {
+                        status: "current",
+                        sessionKey: key,
+                        rolledOverCronRun: true,
+                      };
                     }
                   }
                 }
@@ -300,7 +306,7 @@ export async function readPlacementSessionIdentityEvidence(
     }
     if (changed) {
       for (const { index } of disk) {
-        if (results[index]?.status === "absent") {
+        if (results[index]?.status === "absent" || results[index]?.rolledOverCronRun) {
           results[index] = { status: "unknown", reason: "read-failed" };
         }
       }

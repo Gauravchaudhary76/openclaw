@@ -1,6 +1,9 @@
 import fsSync from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { completeSessionDelivery } from "../infra/session-delivery-queue-storage.js";
+import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
+import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { requireNativeSqliteDatabase } from "../test-utils/native-sqlite.js";
 
 const evidenceWarnSpy = vi.hoisted(() => vi.fn());
@@ -155,11 +158,20 @@ describe("worker placement session evidence", () => {
       expect(await resolvePlacementEvidence(run)).toBe("current");
       await writeSession({ ...base, sessionId: "next" });
       const resolve = await createResolver([base, run]);
-      expect(await resolve(run)).toBe("absent");
-      expect(await resolve(base)).toBe("absent");
+      const retained = { kind: "retained-cron", sessionKey: run.sessionKey };
+      expect(await resolve(run)).toEqual(retained);
+      expect(await resolve(base)).toEqual(retained);
       const placements = createWorkerSessionPlacementStore({
         database: openOpenClawStateDatabase(),
         now: () => 1000,
+      });
+      const claim = await placements.claimTurn({
+        agentId: run.agentId,
+        sessionId: run.sessionId,
+        sessionKey: run.sessionKey,
+        owner: { kind: "local" },
+        claimId: "claimed",
+        runId: "work",
       });
       await placements.startDispatch({
         agentId: run.agentId,
@@ -174,6 +186,18 @@ describe("worker placement session evidence", () => {
         reportChanges: (operation) => operation(),
         warn: vi.fn(),
       });
+      await retirement.reconcile();
+      expect(placements.get(run.sessionId)?.turnClaim?.claimId).toBe(claim.claimId);
+      const context = captureOpenClawStateWorkerContext();
+      const delivery = await enqueueUnclaimedSessionDeliveryFixture(
+        { kind: "systemEvent", sessionKey: run.sessionKey, text: "resume" },
+        context,
+      );
+      await placements.releaseTurn(claim);
+      await retirement.reconcile();
+      expect(placements.get(run.sessionId)?.sessionId).toBe(run.sessionId);
+      expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
+      await completeSessionDelivery(delivery, context);
       await retirement.reconcile();
       expect(placements.get(run.sessionId)).toBeUndefined();
       expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
