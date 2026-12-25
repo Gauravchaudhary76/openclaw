@@ -323,6 +323,7 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   plans: readonly SessionEntryMaintenancePlan[],
   options: {
     deletedEntriesBeforeMaintenance?: number;
+    capPreserveKeys?: Set<string>;
     isCurrent?: () => boolean;
     retainedExecution?: OpenClawAgentDatabaseExecution;
     readCustody?: AgentDatabaseRequestExecutionSource["readCustody"];
@@ -360,7 +361,22 @@ export async function finalizeSessionEntryMaintenancePlansAfterWriterReleaseBest
   using parents = await prepareCronParentPreservation(
     { agentId: scope.agentId, storePath: scope.ownerStorePath ?? scope.path, env: scope.env },
     planned,
+    plans.flatMap((plan) => plan.cronAlternatives ?? []),
   );
+  if (parents?.keys.size && options.capPreserveKeys) {
+    for (const plan of plans) {
+      if (
+        plan.capOverflow &&
+        plan.entryRemovals.some(({ sessionKey }) => parents.keys.has(sessionKey)) &&
+        plan.entryRemovals.filter(({ sessionKey }) => !parents.keys.has(sessionKey)).length <
+          plan.capOverflow
+      ) {
+        for (const key of parents.keys) {
+          options.capPreserveKeys.add(key);
+        }
+      }
+    }
+  }
   const entryRemovals = parents
     ? planned.filter(({ sessionKey }) => !parents.keys.has(sessionKey))
     : planned;

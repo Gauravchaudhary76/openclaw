@@ -498,9 +498,10 @@ async function runPendingMaintenance(
         throw new SqliteReclamationInputsChangedError("SQLite automatic maintenance owner retired");
       }
     };
+    const capPreserveKeys = new Set<string>();
     const prepared = await prepareSessionMaintenancePreservation(
       owner.storePath,
-      owner.scope,
+      { env: owner.scope.env, capPreserveKeys },
       owner.storePaths,
     );
     preservation = prepared;
@@ -604,12 +605,14 @@ async function runPendingMaintenance(
       const noChanges = plan.archived === 0 && plan.entryRemovals.length === 0;
       noFinalization = noChanges && plan.stateDeletePlans.length === 0;
       verifiedNextAt = noChanges ? result.nextAt : undefined;
+      const previousPreserved = capPreserveKeys.size;
       const completed = noFinalization
         ? undefined
         : await finalizeSessionEntryMaintenancePlansAfterWriterReleaseBestEffort(
             owner.scope,
             [plan],
             {
+              capPreserveKeys,
               isCurrent,
               retainedExecution: owner.execution,
               readCustody: owner.readCustody,
@@ -624,7 +627,7 @@ async function runPendingMaintenance(
         continue;
       }
       if (
-        !completed?.capped ||
+        (!completed?.capped && capPreserveKeys.size === previousPreserved) ||
         (owner.ageFact?.entryCount !== undefined &&
           owner.ageFact.entryCount <= maintenance.maxEntries)
       ) {

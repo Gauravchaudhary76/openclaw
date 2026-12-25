@@ -165,6 +165,7 @@ export function prepareSessionEntryMaintenanceInDatabase(
     NonNullable<SessionEntryMaintenancePlan["entryRemovals"][number]["maintenanceReason"]>
   >();
   const archivedKeys = new Set<string>();
+  const cronAlternatives: string[] = [];
   let durableNoCandidates = false;
   let ageContinuation: SessionMaintenanceAgeContinuation | undefined;
   const modelRunPrune =
@@ -199,6 +200,7 @@ export function prepareSessionEntryMaintenanceInDatabase(
     planSessionEntryMaintenance({
       maintenance,
       initialUnarchivedCount: entryCount,
+      cronAlternatives,
       forceMaintenance: params.forceMaintenance,
       modelRunPrune,
       nowMs: plannedAt,
@@ -432,6 +434,16 @@ export function prepareSessionEntryMaintenanceInDatabase(
     return {
       ...(ageContinuation ? { ageContinuation } : {}),
       archivedEntries,
+      ...(cronAlternatives.length ? { cronAlternatives } : {}),
+      ...(entryCount - archived > maintenance.maxEntries &&
+      !ageContinuation &&
+      shouldRunSessionEntryMaintenance({
+        entryCount: entryCount - archived,
+        maxEntries: maintenance.maxEntries,
+        force: params.forceMaintenance,
+      })
+        ? { capOverflow: entryCount - archived - maintenance.maxEntries }
+        : {}),
       entryRemovals: removals,
       stateDeletePlans: deletePlans,
       archived,

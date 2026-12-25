@@ -39,6 +39,7 @@ export function planSessionEntryMaintenance(params: {
   ) => { store: Record<string, SessionEntry>; maxEntries: number } | undefined;
   onArchived?: (candidate: MaintenanceCandidate, phase: ArchivePhase) => void;
   onRemoved?: (candidate: MaintenanceCandidate, reason: RemovalReason) => void;
+  cronAlternatives?: string[];
 }) {
   const runModelRunPrune =
     params.modelRunPrune ??
@@ -107,6 +108,7 @@ export function planSessionEntryMaintenance(params: {
     if (cap && Object.keys(cap.store).length > 0) {
       counts.capped = capEntryCount(cap.store, cap.maxEntries, {
         ...readProtectedOptions(),
+        cronAlternatives: params.cronAlternatives,
         onArchived: (candidate) => {
           if (cap.store !== store) {
             store[candidate.key] = candidate.entry;

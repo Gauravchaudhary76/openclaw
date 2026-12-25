@@ -258,49 +258,70 @@ async function previewStoreCleanup(params: {
     store: previewStore,
     baseKeys: [params.activeKey],
   });
-  const {
-    modelRunPruned,
-    archived: totalArchived,
-    capArchived,
-  } = planSessionEntryMaintenance({
-    maintenance: params.maintenance,
-    initialUnarchivedCount: countUnarchivedSessionEntries(previewStore),
-    forceMaintenance: true,
-    readPreserveKeys: () => protection.keys,
-    deferArchiving: protection.deferArchiving,
-    log: false,
-    readAgeCandidates: () => previewStore,
-    readCapCandidates: () => ({ store: previewStore, maxEntries: params.maintenance.maxEntries }),
-    onRemoved: ({ key }, reason) => {
-      const keys =
-        reason === "model-run-pruned"
-          ? modelRunPrunedKeys
-          : reason === "pruned"
-            ? staleKeys
-            : cappedKeys;
-      keys.add(key);
-    },
-    onArchived: ({ key }, phase) => {
-      const keys =
-        phase === "dashboard" ? archivedKeys : phase === "age" ? ageArchivedKeys : capArchivedKeys;
-      keys.add(key);
-    },
-  });
-  using parents = await prepareCronParentPreservation(
-    params.target,
-    [...staleKeys, ...cappedKeys].map((sessionKey) => ({
-      sessionKey,
-      expectedEntry: beforeStore[sessionKey],
-    })),
-  );
-  for (const key of parents?.keys ?? []) {
-    staleKeys.delete(key);
-    cappedKeys.delete(key);
-    previewStore[key] = beforeStore[key]!;
+  const preserveKeys = protection.keys ?? new Set<string>();
+  const cronAlternatives: string[] = [];
+  const plan = () =>
+    planSessionEntryMaintenance({
+      maintenance: params.maintenance,
+      initialUnarchivedCount: countUnarchivedSessionEntries(previewStore),
+      cronAlternatives,
+      forceMaintenance: true,
+      readPreserveKeys: () => preserveKeys,
+      deferArchiving: protection.deferArchiving,
+      log: false,
+      readAgeCandidates: () => previewStore,
+      readCapCandidates: () => ({ store: previewStore, maxEntries: params.maintenance.maxEntries }),
+      onRemoved: ({ key }, reason) => {
+        const keys =
+          reason === "model-run-pruned"
+            ? modelRunPrunedKeys
+            : reason === "pruned"
+              ? staleKeys
+              : cappedKeys;
+        keys.add(key);
+      },
+      onArchived: ({ key }, phase) => {
+        const keys =
+          phase === "dashboard"
+            ? archivedKeys
+            : phase === "age"
+              ? ageArchivedKeys
+              : capArchivedKeys;
+        keys.add(key);
+      },
+    });
+  plan();
+  while (true) {
+    using parents = await prepareCronParentPreservation(
+      params.target,
+      [...staleKeys, ...cappedKeys].map((sessionKey) => ({
+        sessionKey,
+        expectedEntry: beforeStore[sessionKey],
+      })),
+      cronAlternatives.splice(0),
+    );
+    if (
+      !parents?.keys.size ||
+      ![...parents.keys].some((key) => staleKeys.has(key) || cappedKeys.has(key))
+    ) {
+      break;
+    }
+    for (const key of parents.keys) {
+      preserveKeys.add(key);
+      if (staleKeys.delete(key) || cappedKeys.delete(key)) {
+        previewStore[key] = beforeStore[key]!;
+      }
+    }
+    if (countUnarchivedSessionEntries(previewStore) <= params.maintenance.maxEntries) {
+      break;
+    }
+    plan();
   }
+  const modelRunPruned = modelRunPrunedKeys.size;
+  const capArchived = capArchivedKeys.size;
   const pruned = staleKeys.size;
   const capped = cappedKeys.size + capArchived;
-  const archived = totalArchived - capArchived;
+  const archived = archivedKeys.size + ageArchivedKeys.size;
   const entryCleanupArtifactPaths = new Set(params.snapshot.retainedArtifactPaths);
   for (const keys of [modelRunPrunedKeys, staleKeys, cappedKeys, dmScopeRetiredKeys]) {
     addEntryArtifactPathsToSet({

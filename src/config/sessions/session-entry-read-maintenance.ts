@@ -11,6 +11,7 @@ import type { SessionStoreTarget } from "./targets.js";
 export async function collectSessionAncestors(params: {
   childStores: readonly SessionStoreTarget[];
   candidates: readonly SessionEntrySummary[];
+  additionalKeys?: readonly string[];
   preserveKeys?: Set<string>;
   observedKeys?: Set<string>;
   assertCurrent?: () => void;
@@ -22,6 +23,7 @@ export async function collectSessionAncestors(params: {
   }
   const { childStores } = params;
   const pending = candidates.map(({ sessionKey }) => sessionKey);
+  pending.push(...(params.additionalKeys ?? []));
   const seen = params.observedKeys ?? new Set<string>();
   for (const key of pending) {
     seen.add(key);

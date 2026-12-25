@@ -80,7 +80,11 @@ export function collectActiveSessionWorkAdmissionKeys(params: {
 
 export async function prepareSessionMaintenancePreservation(
   storePath: string,
-  options: { native?: boolean; env?: NodeJS.ProcessEnv } = {},
+  options: {
+    native?: boolean;
+    env?: NodeJS.ProcessEnv;
+    capPreserveKeys?: ReadonlySet<string>;
+  } = {},
   storePaths: Iterable<string> = [storePath],
 ): Promise<PreparedSessionMaintenancePreservation> {
   const target = resolveExplicitIncognitoAgentSqliteTarget(storePath, { env: options.env });
@@ -126,6 +130,9 @@ export async function prepareSessionMaintenancePreservation(
         personalPins.retainOperation(operation);
       }
       const keys = new Set<string>(personalPins.sessionKeys);
+      if (options.capPreserveKeys) {
+        addSessionMaintenancePreserveKeys(keys, options.capPreserveKeys);
+      }
       let archivingDeferred = false;
       addSessionMaintenancePreserveKeys(
         keys,
@@ -189,6 +196,7 @@ export async function collectSessionMaintenancePreserveKeysForStore(params: {
 export async function prepareCronParentPreservation(
   scope: { agentId: string; storePath?: string; env?: NodeJS.ProcessEnv },
   removals: readonly SessionEntryRemovalPlan[],
+  alternatives: readonly string[] = [],
 ) {
   const candidates = removals.flatMap(({ sessionKey, expectedEntry }) =>
     expectedEntry && parseCronRunScopeSuffix(sessionKey).runId
@@ -214,7 +222,7 @@ export async function prepareCronParentPreservation(
         if (deletedAgents.has(scope.agentId)) {
           return;
         }
-        parents = await readAncestors(candidates);
+        parents = await readAncestors(candidates, alternatives);
         assertCurrent();
       },
     );
@@ -222,14 +230,15 @@ export async function prepareCronParentPreservation(
     parents = undefined;
   }
   const keys = new Set(
-    candidates
-      .filter(({ sessionKey }) => !parents || parents.has(sessionKey))
-      .map(({ sessionKey }) => sessionKey),
+    [...candidates.map(({ sessionKey }) => sessionKey), ...alternatives].filter(
+      (key) => !parents || parents.has(key),
+    ),
   );
+  const needsGuard = candidates.some(({ sessionKey }) => !keys.has(sessionKey));
   return {
     keys,
     assertCurrent() {
-      if (keys.size < candidates.length) {
+      if (needsGuard) {
         ancestry.assertCurrent();
       }
     },

@@ -357,6 +357,8 @@ type SessionEntryMaintenanceCounts = {
   capped: number;
 };
 export type SessionEntryMaintenancePlan = SessionEntryMaintenanceCounts & {
+  capOverflow?: number;
+  cronAlternatives?: string[];
   ageContinuation?: SessionMaintenanceAgeContinuation;
   durableNoCandidates?: true;
   archivedEntries: Array<{ sessionKey: string; sessionId?: string; hasWorktree?: true }>;

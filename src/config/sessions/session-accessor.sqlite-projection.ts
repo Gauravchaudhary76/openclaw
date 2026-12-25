@@ -78,6 +78,43 @@ export async function applySessionEntryLifecycleMutation(
     }),
   ),
 ): Promise<SessionEntryLifecycleMutationResult> {
+  const capPreserveKeys = new Set<string>();
+  const result = await applyLifecyclePass(params, resolved, capPreserveKeys);
+  let processed = 0;
+  while (capPreserveKeys.size > processed) {
+    processed = capPreserveKeys.size;
+    const next = await applyLifecyclePass(
+      {
+        agentId: params.agentId,
+        env: params.env,
+        storePath: params.storePath,
+        activeSessionKey: params.activeSessionKey,
+        maintenanceOverride: params.maintenanceOverride,
+        commitGuard: params.commitGuard,
+      },
+      resolved,
+      capPreserveKeys,
+    );
+    result.afterCount = next.afterCount;
+    result.archived += next.archived;
+    result.capArchived = (result.capArchived ?? 0) + (next.capArchived ?? 0);
+    result.modelRunPruned += next.modelRunPruned;
+    result.pruned += next.pruned;
+    result.capped += next.capped;
+    result.archivedTranscriptDirectories = uniqueStrings([
+      ...result.archivedTranscriptDirectories,
+      ...next.archivedTranscriptDirectories,
+    ]).toSorted();
+    result.artifactCleanupError ??= next.artifactCleanupError;
+  }
+  return result;
+}
+
+async function applyLifecyclePass(
+  params: SessionEntryLifecycleMutationParams,
+  resolved: ReturnType<typeof captureLifecycleDatabaseScope<ReturnType<typeof resolveSqliteScope>>>,
+  capPreserveKeys: Set<string>,
+): Promise<SessionEntryLifecycleMutationResult> {
   const removals = [...(params.removals ?? [])];
   const upserts = [...(params.upserts ?? [])];
   const memory = applyMemorySessionEntryCleanup({ ...params, removals, upserts }, resolved);
@@ -194,6 +231,7 @@ export async function applySessionEntryLifecycleMutation(
               ? undefined
               : await prepareSessionMaintenancePreservation(params.storePath, {
                   native: !reclamationOptions,
+                  capPreserveKeys,
                   env: resolved.env,
                 });
             try {
@@ -399,7 +437,10 @@ export async function applySessionEntryLifecycleMutation(
       await finalizeSessionEntryMaintenancePlansAfterWriterReleaseBestEffort(
         resolved,
         committed.maintenancePlans,
-        { deletedEntriesBeforeMaintenance: preparedWrite.deletedEntries },
+        {
+          deletedEntriesBeforeMaintenance: preparedWrite.deletedEntries,
+          capPreserveKeys: params.maintenanceOverride ? capPreserveKeys : undefined,
+        },
       );
     let publishedRemovalTranscripts: SessionLifecycleArchivedTranscript[] = [];
     try {

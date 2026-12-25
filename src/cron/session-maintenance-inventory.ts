@@ -194,7 +194,10 @@ export async function withCronRunMaintenance(
   consume: (inventory: {
     deletedAgents: ReadonlySet<string>;
     assertCurrent: () => void;
-    readAncestors: (entries: readonly SessionEntrySummary[]) => Promise<Set<string>>;
+    readAncestors: (
+      entries: readonly SessionEntrySummary[],
+      additionalKeys?: readonly string[],
+    ) => Promise<Set<string>>;
   }) => Promise<void>,
 ) {
   return withSessionMaintenanceInventory(
@@ -217,10 +220,11 @@ export async function withCronRunMaintenance(
           assertCurrent();
           ancestry.assertCurrent();
         },
-        readAncestors: (candidates) =>
+        readAncestors: (candidates, additionalKeys) =>
           collectSessionAncestors({
             childStores: targets,
             candidates,
+            additionalKeys,
             env: params.env,
             assertCurrent,
             observedKeys: ancestry.observedKeys,

@@ -166,3 +166,43 @@ it.each(["age", "cap"] as const)(
       expect(loadSessionEntry(child)?.spawnedBy).toBe(parent.sessionKey);
     }),
 );
+
+it.each(["manual", "automatic"] as const)(
+  "selects the next cap victim after a protected oldest run: %s",
+  (mode) =>
+    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+      const { cfg, main, parent, child, sibling, now } = await setup(
+        state,
+        "cap",
+        mode === "manual" ? "warn" : "enforce",
+      );
+      cfg.session.maintenance.maxEntries = 2;
+      setRuntimeConfigSnapshot(cfg, cfg);
+      await seed(sibling, { sessionId: "unused", updatedAt: now - day });
+      const recent = { ...main, sessionKey: "agent:main:cron:check:run:recent" };
+      const entry = { sessionId: "recent", updatedAt: now };
+      if (mode === "manual") {
+        await seed(recent, entry);
+        const run = (dryRun: boolean) =>
+          runSessionsCleanup({ cfg, opts: { enforce: true, dryRun }, targets: [main] });
+        const preview = (await run(true)).previewResults[0];
+        const applied = await run(false);
+        expect.soft(applied.appliedSummaries[0]).toMatchObject({ capped: 1, afterCount: 2 });
+        expect.soft(preview?.cappedKeys).toEqual(new Set([sibling.sessionKey]));
+      } else {
+        const sqlite = resolveSqliteTargetFromSessionStorePath(main.storePath, {
+          agentId: main.agentId,
+        }).path;
+        const swept = observeSessionMaintenanceCompletion(sqlite, {
+          automatic: true,
+          accept: (result) => result.capped === 1,
+        });
+        await upsertSessionEntryCore(recent, entry);
+        await swept;
+      }
+      expect(loadSessionEntry(sibling)).toBeUndefined();
+      expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+      expect(loadSessionEntry(child)?.spawnedBy).toBe(parent.sessionKey);
+      expect(loadSessionEntry(recent)?.sessionId).toBe("recent");
+    }),
+);

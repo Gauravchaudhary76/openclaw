@@ -8,6 +8,7 @@ import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { parseSessionDeliveryRoute } from "../../routing/session-key.js";
 import {
   parseAgentSessionKey,
+  parseCronRunScopeSuffix,
   parseThreadSessionSuffix,
 } from "../../sessions/session-key-utils.js";
 import { sessionDeliveryOrigin } from "../../utils/delivery-context.read.js";
@@ -431,6 +432,8 @@ export function isSessionEntryDiskBudgetEvictable(
   );
 }
 
+export const CRON_CAP_BATCH_SIZE = 32;
+
 function selectSessionEntryCapVictims(
   store: Record<string, SessionEntry>,
   maxEntries: number,
@@ -438,6 +441,7 @@ function selectSessionEntryCapVictims(
   preserveRecentMs?: number | null,
   nowMs?: number,
   deferArchiving?: boolean,
+  cronAlternatives?: string[],
 ): string[] {
   const keys = Object.keys(store).filter((key) => store[key]?.archivedAt === undefined);
   const overflow = keys.length - Math.max(0, maxEntries);
@@ -456,13 +460,25 @@ function selectSessionEntryCapVictims(
         deferArchiving,
       }),
   );
-  return eligibleKeys
+  const ordered = eligibleKeys
     .toReversed()
     .toSorted(
       (a, b) =>
         getSessionMaintenanceActivityAt(store[a]) - getSessionMaintenanceActivityAt(store[b]),
-    )
-    .slice(0, overflow);
+    );
+  const victims = ordered.slice(0, overflow);
+  if (
+    cronAlternatives &&
+    overflow < CRON_CAP_BATCH_SIZE &&
+    victims.some((key) => parseCronRunScopeSuffix(key).runId)
+  ) {
+    for (const key of ordered.slice(overflow, CRON_CAP_BATCH_SIZE)) {
+      if (parseCronRunScopeSuffix(key).runId) {
+        cronAlternatives.push(key);
+      }
+    }
+  }
+  return victims;
 }
 
 export function capEntryCount(
@@ -473,6 +489,7 @@ export function capEntryCount(
     nowMs?: number;
     onArchived?: (params: { key: string; entry: SessionEntry }) => void;
     onRemoved?: (params: { key: string; entry: SessionEntry }) => void;
+    cronAlternatives?: string[];
     deferArchiving?: boolean;
     preserveKeys?: ReadonlySet<string>;
     preserveRecentMs?: number | null;
@@ -485,6 +502,7 @@ export function capEntryCount(
     opts.preserveRecentMs,
     opts.nowMs,
     opts.deferArchiving,
+    opts.cronAlternatives,
   );
   if (victims.length === 0) {
     return 0;
