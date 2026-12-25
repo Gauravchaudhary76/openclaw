@@ -272,6 +272,9 @@ export function groupPreparedChatMessages(
   let directAnswer: { promptKey: string; runId?: string } | undefined;
   for (const [index, item] of result.entries()) {
     const { sender, message, turnSource } = states[index]!;
+    if (directAnswer && directAnswer.promptKey !== turnSource?.key) {
+      directAnswer = undefined;
+    }
     if (item.kind === "group" || item.kind === "stream") {
       item.replyPreviousMessageId = previousMessageId;
     }

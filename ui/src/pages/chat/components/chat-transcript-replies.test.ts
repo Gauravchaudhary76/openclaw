@@ -420,44 +420,50 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
-it.each(["completed", "intervening"])("keeps reply context in search (%s)", async (mode) => {
-  const completed = mode === "completed";
-  const messages = [
-    turn("p1", "user", "Release date?", { ...alice, idempotencyKey: "build:user" }),
-    turn("p2", "user", "Room?", { ...bob, idempotencyKey: "review:user" }),
-    ...(completed
-      ? [
-          turn("a3", "assistant", "Checking", { runId: "review" }),
-          { ...turn("a4", "assistant", "Room 4"), stopReason: "stop" },
-        ]
-      : []),
-    turn(
-      "a5",
-      "assistant",
-      "Release tomorrow",
-      completed
-        ? { runId: "check", continuation: { source: "exec" }, turnBoundary: true }
-        : { runId: "build" },
-    ),
-  ];
-  const props = threadProps("filtered", "agent:main:dashboard:filtered", messages);
-  const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
-  await start();
-  const search = getTranscriptState(props.paneId).search;
-  search.toggle();
-  search.setQuery(compileTranscriptSearch("Release"));
-  rerender();
-  await flushDeferredRowPrune();
-  expectEntryText(container, "p1", "Release date?");
-  expectEntryText(container, "a5", "Release tomorrow");
-  expect(container.querySelector('[data-entry-id="p2"]')).toBeNull();
-  if (completed) {
-    expect(container.querySelector(replyName)).toBeNull();
-  } else {
-    requireElement(container, 'button[aria-label="Replying to Alice"]').click();
-    await waitForSolid(() => expectEntryText(container, "p2", "Room?"));
-  }
-});
+it.each(["completed", "intervening", "progress"])(
+  "keeps reply context in search (%s)",
+  async (mode) => {
+    const completed = mode === "completed";
+    const messages = [
+      turn("p1", "user", "Release date?", { ...alice, idempotencyKey: "build:user" }),
+      ...(mode === "progress"
+        ? [turn("work", "assistant", "Release check", { runId: "build" }, 1.5)]
+        : []),
+      turn("p2", "user", "Room?", { ...bob, idempotencyKey: "review:user" }),
+      ...(completed
+        ? [
+            turn("a3", "assistant", "Checking", { runId: "review" }),
+            { ...turn("a4", "assistant", "Room 4"), stopReason: "stop" },
+          ]
+        : []),
+      turn(
+        "a5",
+        "assistant",
+        "Release tomorrow",
+        completed
+          ? { runId: "check", continuation: { source: "exec" }, turnBoundary: true }
+          : { runId: "build" },
+      ),
+    ];
+    const props = threadProps("filtered", "agent:main:dashboard:filtered", messages);
+    const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
+    await start();
+    const search = getTranscriptState(props.paneId).search;
+    search.toggle();
+    search.setQuery(compileTranscriptSearch("Release"));
+    rerender();
+    await flushDeferredRowPrune();
+    expectEntryText(container, "p1", "Release date?");
+    expectEntryText(container, "a5", "Release tomorrow");
+    expect(container.querySelector('[data-entry-id="p2"]')).toBeNull();
+    if (completed) {
+      expect(container.querySelector(replyName)).toBeNull();
+    } else {
+      requireElement(container, 'button[aria-label="Replying to Alice"]').click();
+      await waitForSolid(() => expectEntryText(container, "p2", "Room?"));
+    }
+  },
+);
 
 it.each(["keyed", "unkeyed", "later unnamed message", "answered"])(
   "does not link an exec continuation to an intervening prompt (%s)",
