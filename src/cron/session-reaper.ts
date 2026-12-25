@@ -161,7 +161,7 @@ function admitStore({ agentId, storePath }: SessionStoreTarget, retentionMs: num
     now >= previous.lastSweepAtMs &&
     (now - previous.lastSweepAtMs < MIN_SWEEP_INTERVAL_MS || now < previous.nextSweepAtMs)
   ) {
-    return;
+    return undefined;
   }
 
   ensureReaperSubscription();
