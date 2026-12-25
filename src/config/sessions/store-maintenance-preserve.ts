@@ -11,6 +11,7 @@ import { resolveExplicitIncognitoAgentSqliteTarget } from "../../state/openclaw-
 import { preparePersonalSessionPins } from "../../state/user-preferences-session-pins.js";
 import type { OpenClawConfig } from "../types.openclaw.js";
 import type { SessionEntryRemovalPlan } from "./session-accessor.sqlite-lifecycle-types.js";
+import type { SessionChildPreview } from "./session-entry-read-maintenance.js";
 import { SqliteSessionMutationConflictError } from "./session-mutation-conflict-error.js";
 import {
   addSessionMaintenancePreserveKeys,
@@ -198,6 +199,7 @@ export async function collectSessionMaintenancePreserveKeysForStore(params: {
 export type CleanupSessionInventory = {
   cfg: OpenClawConfig;
   targets: readonly SessionStoreTarget[];
+  childPreview?: SessionChildPreview;
 };
 
 export async function prepareCronParentPreservation(
@@ -227,6 +229,7 @@ export async function prepareCronParentPreservation(
       {
         env: scope.env ?? process.env,
         cfg: scope.inventory?.cfg,
+        childPreview: scope.inventory?.childPreview,
         stores:
           scope.inventory?.targets ??
           (scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : []),

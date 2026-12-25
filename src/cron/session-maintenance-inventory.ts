@@ -2,7 +2,10 @@ import { formatCliCommand } from "../cli/command-format.js";
 import { getRuntimeConfigSnapshot } from "../config/runtime-snapshot.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import type { SessionEntrySummary } from "../config/sessions/session-accessor.types.js";
-import { collectSessionAncestors } from "../config/sessions/session-entry-read-maintenance.js";
+import {
+  collectSessionAncestors,
+  type SessionChildPreview,
+} from "../config/sessions/session-entry-read-maintenance.js";
 import { watchSessionAncestry } from "../config/sessions/session-registry-maintenance.js";
 import { resolveSqliteTargetFromSessionStorePath } from "../config/sessions/session-sqlite-target.js";
 import { resolveAllAgentSessionStoreTargetsAsync } from "../config/sessions/targets-runtime.js";
@@ -191,6 +194,7 @@ export async function withCronRunMaintenance(
     cfg?: OpenClawConfig;
     stores: readonly SessionStoreTarget[];
     ancestry?: ReturnType<typeof watchSessionAncestry>;
+    childPreview?: SessionChildPreview;
   },
   consume: (inventory: {
     deletedAgents: ReadonlySet<string>;
@@ -224,6 +228,7 @@ export async function withCronRunMaintenance(
         readAncestors: (candidates, additionalKeys) =>
           collectSessionAncestors({
             childStores: targets,
+            childPreview: params.childPreview,
             candidates,
             additionalKeys,
             env: params.env,

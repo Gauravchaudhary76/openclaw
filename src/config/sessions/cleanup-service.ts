@@ -220,6 +220,7 @@ async function previewStoreCleanup(params: {
   cfg: OpenClawConfig;
   target: SessionStoreTarget;
   targets: readonly SessionStoreTarget[];
+  changesByStore: Map<string, Map<string, "archived" | "removed">>;
   maintenance: ResolvedSessionMaintenanceConfig;
   mode: ResolvedSessionMaintenanceConfig["mode"];
   dryRun: boolean;
@@ -227,6 +228,9 @@ async function previewStoreCleanup(params: {
   fixDmScope?: boolean;
   snapshot: SessionCleanupReadResult;
 }) {
+  const changes = new Map<string, "archived" | "removed">();
+  const sqlitePath = resolveCleanupSqlitePath(params.target);
+  params.changesByStore.set(sqlitePath, changes);
   const beforeStore = params.snapshot.store;
   const previewStore = structuredClone(beforeStore);
   const staleKeys = new Set<string>();
@@ -239,6 +243,7 @@ async function previewStoreCleanup(params: {
   const dmScopeRetiredKeys = new Set<string>();
   for (const { sessionKey } of params.snapshot.missing) {
     missingKeys.add(sessionKey);
+    changes.set(sessionKey, "removed");
     delete previewStore[sessionKey];
   }
   const missing = missingKeys.size;
@@ -251,6 +256,7 @@ async function previewStoreCleanup(params: {
           activeKey: params.activeKey,
           onRetired: (key) => {
             dmScopeRetiredKeys.add(key);
+            changes.set(key, "removed");
           },
         })
       : 0;
@@ -282,6 +288,7 @@ async function previewStoreCleanup(params: {
         keys.add(key);
       },
       onArchived: ({ key }, phase) => {
+        changes.set(key, "archived");
         const keys =
           phase === "dashboard"
             ? archivedKeys
@@ -294,7 +301,14 @@ async function previewStoreCleanup(params: {
   plan();
   while (true) {
     using parents = await prepareCronParentPreservation(
-      { ...params.target, inventory: { cfg: params.cfg, targets: params.targets } },
+      {
+        ...params.target,
+        inventory: {
+          cfg: params.cfg,
+          targets: params.targets,
+          childPreview: (target) => params.changesByStore.get(resolveCleanupSqlitePath(target)),
+        },
+      },
       [...staleKeys, ...cappedKeys].map((sessionKey) => ({
         sessionKey,
         expectedEntry: beforeStore[sessionKey],
@@ -318,6 +332,11 @@ async function previewStoreCleanup(params: {
     }
     plan();
   }
+  for (const keys of [modelRunPrunedKeys, staleKeys, cappedKeys]) {
+    for (const key of keys) {
+      changes.set(key, "removed");
+    }
+  }
   const modelRunPruned = modelRunPrunedKeys.size;
   const capArchived = capArchivedKeys.size;
   const pruned = staleKeys.size;
@@ -332,7 +351,7 @@ async function previewStoreCleanup(params: {
       keys,
     });
   }
-  const diskBudgetPreview = fs.existsSync(resolveCleanupSqlitePath(params.target))
+  const diskBudgetPreview = fs.existsSync(sqlitePath)
     ? await inspectSqliteSessionHistoryDiskBudget({
         agentId: params.target.agentId,
         storePath: params.target.storePath,
@@ -417,12 +436,14 @@ export async function runSessionsCleanup(params: {
     });
 
   const previewResults: SessionsCleanupRunResult["previewResults"] = [];
+  const changesByStore = new Map<string, Map<string, "archived" | "removed">>();
   for (const target of opts.dryRun ? targets : []) {
     const result = await withSessionCleanupStore(
       target,
       async (owner) => {
         const snapshot = await owner.read(Boolean(opts.fixMissing));
         return previewStoreCleanup({
+          changesByStore,
           cfg,
           targets,
           target,

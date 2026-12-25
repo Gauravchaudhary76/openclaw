@@ -8,7 +8,12 @@ import type { SessionStoreWorkerReadScope } from "./session-entry-read-runtime.t
 import { sessionStoreLane } from "./session-transcript-worker-resources.js";
 import type { SessionStoreTarget } from "./targets.js";
 
+export type SessionChildPreview = (
+  target: SessionStoreTarget,
+) => ReadonlyMap<string, "archived" | "removed"> | undefined;
+
 export async function collectSessionAncestors(params: {
+  childPreview?: SessionChildPreview;
   childStores: readonly SessionStoreTarget[];
   candidates: readonly SessionEntrySummary[];
   additionalKeys?: readonly string[];
@@ -39,9 +44,14 @@ export async function collectSessionAncestors(params: {
         keys,
       );
       params.assertCurrent?.();
+      const preview = children.length ? params.childPreview?.(target) : undefined;
       for (const { sessionKey, entry } of [...batch, ...children]) {
         const parent = entry.spawnedBy;
         if (!parent || !keys.includes(parent)) {
+          continue;
+        }
+        const state = preview?.get(sessionKey);
+        if (state === "removed") {
           continue;
         }
         const links = parents.get(sessionKey);
@@ -50,7 +60,7 @@ export async function collectSessionAncestors(params: {
         } else {
           parents.set(sessionKey, new Set([parent]));
         }
-        if (entry.archivedAt === undefined) {
+        if (entry.archivedAt === undefined && state !== "archived") {
           preserveKeys.add(parent);
         } else if (!seen.has(sessionKey)) {
           seen.add(sessionKey);

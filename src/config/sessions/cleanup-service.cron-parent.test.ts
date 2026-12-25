@@ -244,3 +244,77 @@ it.each(["config", "target"] as const)(
       expect(loadSessionEntry(parent)?.sessionId).toBe("old");
     }),
 );
+
+it.each([
+  "same store",
+  "same store cap",
+  "child first",
+  "parent first",
+  "open grandchild",
+] as const)("previews the parent using the child archive state at enforcement: %s", (scenario) =>
+  withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+    const cap = scenario === "same store cap";
+    const cfg = {
+      agents: { entries: { main: {}, research: {} }, ownership: "explicit" as const },
+      session: {
+        maintenance: {
+          mode: "warn" as const,
+          pruneAfter: "30d",
+          maxEntries: cap ? 1 : 5000,
+          maxDiskBytes: false as const,
+        },
+      },
+    };
+    setRuntimeConfigSnapshot(cfg, cfg);
+    const store = (agentId: string) => ({
+      agentId,
+      storePath: path.join(state.sessionsDir(agentId), "sessions.json"),
+    });
+    const main = store("main");
+    const research = store("research");
+    const parent = { ...main, sessionKey: "agent:main:cron:check:run:old" };
+    const target =
+      scenario === "same store" || cap || scenario === "open grandchild" ? main : research;
+    const child = { ...target, sessionKey: `agent:${target.agentId}:dashboard:child` };
+    const now = Date.now();
+    const updatedAt = now - (cap ? 2 : 31) * day;
+    if (cap) {
+      await seed({ ...main, sessionKey: "agent:main:main" }, { sessionId: "main", updatedAt: now });
+    }
+    await seed(parent, { sessionId: "old", updatedAt });
+    await seed(child, {
+      sessionId: "child",
+      updatedAt,
+      spawnedBy: parent.sessionKey,
+      parentSessionId: "old",
+    });
+    if (scenario === "open grandchild") {
+      await seed(
+        { ...research, sessionKey: "agent:research:dashboard:open" },
+        {
+          sessionId: "open",
+          updatedAt: now,
+          spawnedBy: child.sessionKey,
+          parentSessionId: "child",
+        },
+      );
+    }
+    const cleanupTargets =
+      target === main ? [main] : scenario === "child first" ? [research, main] : [main, research];
+    const run = (dryRun: boolean) =>
+      runSessionsCleanup({ cfg, opts: { enforce: true, dryRun }, targets: cleanupTargets });
+    const preview = (await run(true)).previewResults;
+    expect(loadSessionEntry(child)?.archivedAt).toBeUndefined();
+    expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+    const applied = (await run(false)).appliedSummaries;
+    const shouldPrune = cap || scenario === "same store" || scenario === "child first";
+    expect(loadSessionEntry(child)?.archivedAt).toBeDefined();
+    expect(loadSessionEntry(parent)?.sessionId).toBe(shouldPrune ? undefined : "old");
+    const summary = applied.find((x) => x.agentId === "main");
+    expect(cap ? summary?.capped : summary?.pruned).toBe(cap ? 2 : Number(shouldPrune));
+    const planned = preview.find((x) => x.summary.agentId === "main");
+    expect(cap ? planned?.cappedKeys : planned?.staleKeys).toEqual(
+      new Set(shouldPrune ? [parent.sessionKey] : []),
+    );
+  }),
+);
