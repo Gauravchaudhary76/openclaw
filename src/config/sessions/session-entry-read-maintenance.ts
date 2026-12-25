@@ -35,6 +35,7 @@ export async function collectSessionAncestors(
     childStores?: readonly SessionStoreTarget[];
     candidates: readonly SessionEntrySummary[];
     preserveKeys?: Set<string>;
+    observedKeys?: Set<string>;
     assertCurrent?: () => void;
     env?: NodeJS.ProcessEnv;
   },
@@ -45,7 +46,10 @@ export async function collectSessionAncestors(
   }
   const childStores = params.childStores ?? (await resolveChildStores(params));
   const pending = candidates.map(({ sessionKey }) => sessionKey);
-  const seen = new Set(pending);
+  const seen = params.observedKeys ?? new Set<string>();
+  for (const key of pending) {
+    seen.add(key);
+  }
   const parents = new Map<string, string>();
   for (let offset = 0; offset < pending.length;) {
     const keys = pending.slice(offset, offset + 32);
@@ -114,7 +118,7 @@ export function withSessionRegistryEntriesInWorker(
 }
 
 export async function readExpiredCronRunEntriesInWorker(
-  input: SessionStoreWorkerReadScope & { updatedBefore: number },
+  input: SessionStoreWorkerReadScope & { updatedBefore: number; observedKeys?: Set<string> },
 ) {
   const expiredCronRuns = {
     agentId: normalizeAgentId(input.agentId),

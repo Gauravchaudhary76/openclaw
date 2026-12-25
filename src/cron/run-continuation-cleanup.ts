@@ -108,6 +108,7 @@ export async function removeCronRunContinuationSessionIfIdle(
         env: context.environment,
         assertCurrent,
         candidates: [{ sessionKey, entry: original }],
+        observedKeys: ancestry.observedKeys,
       });
       if (parents.has(sessionKey)) {
         return;

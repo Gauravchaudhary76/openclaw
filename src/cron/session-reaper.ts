@@ -200,6 +200,7 @@ export async function sweepCronRunSessions(params: {
         storePath,
         env: context.environment,
         updatedBefore: cutoff,
+        observedKeys: ancestry.observedKeys,
       });
     target.nextSweepAtMs = Math.min(
       target.nextSweepAtMs,

@@ -9,6 +9,7 @@ import {
   type SessionEntryLifecycleRemoval,
   type SessionEntrySummary,
 } from "./session-accessor.js";
+import { readPreparedSessionEntryChange } from "./session-accessor.sqlite-entry-cache-publication.js";
 import {
   collectSessionAncestors,
   withSessionRegistryEntriesInWorker,
@@ -40,20 +41,29 @@ type SessionRegistryMaintenanceStoreOptions = SessionStoreTarget & {
 };
 
 export function watchSessionAncestry() {
+  const observedKeys = new Set<string>();
   let changed = false;
   const unsubscribe = sessionChanges.subscribeFacts((change) => {
-    if (
-      sessionChangeScopeAffectsStoredRows(change) &&
-      ("all" in change ||
-        change.factsInvalidated === true ||
-        change.facts?.kind === "entry" ||
-        change.facts?.kind === "replacement" ||
-        change.facts?.kind === "removed")
-    ) {
+    if (changed || !observedKeys.size || !sessionChangeScopeAffectsStoredRows(change)) {
+      return;
+    }
+    if ("all" in change || change.factsInvalidated === true) {
       changed = true;
+      return;
+    }
+    const kind = change.facts?.kind;
+    if (kind === "removed") {
+      changed = observedKeys.has(change.sessionKey);
+    } else if (kind === "entry" || kind === "replacement") {
+      const entry = readPreparedSessionEntryChange(change, change.sessionKey)?.entry;
+      changed =
+        !entry ||
+        observedKeys.has(change.sessionKey) ||
+        (entry.spawnedBy !== undefined && observedKeys.has(entry.spawnedBy));
     }
   });
   return {
+    observedKeys,
     [Symbol.dispose]: unsubscribe,
     assertCurrent() {
       if (changed) {
@@ -64,7 +74,10 @@ export function watchSessionAncestry() {
 }
 
 async function pruneSessionRegistryStore(
-  params: SessionRegistryMaintenanceStoreOptions & { store: Record<string, SessionEntry> },
+  params: SessionRegistryMaintenanceStoreOptions & {
+    store: Record<string, SessionEntry>;
+    observedKeys: Set<string>;
+  },
 ) {
   const { store, storePath } = params;
   const preserveKeys =
@@ -139,7 +152,12 @@ export async function runSessionRegistryMaintenanceForStore(
       assertCurrent();
       const store = Object.fromEntries(entries.map(({ sessionKey, entry }) => [sessionKey, entry]));
       using ancestry = watchSessionAncestry();
-      const planned = await pruneSessionRegistryStore({ ...params, store, assertCurrent });
+      const planned = await pruneSessionRegistryStore({
+        ...params,
+        store,
+        assertCurrent,
+        observedKeys: ancestry.observedKeys,
+      });
       const { removals, preservedRunning } = planned;
       let { pruned, nextSweepAtMs } = planned;
       if (params.apply && removals.length > 0) {
