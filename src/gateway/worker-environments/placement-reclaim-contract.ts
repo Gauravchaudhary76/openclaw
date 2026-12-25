@@ -24,7 +24,7 @@ export type PreparedWorkerWorkspaceRecovery = {
 };
 
 export type WithPreparedWorkerWorkspaceRecovery = <T>(
-  identity: WorkerSessionPlacementIdentity,
+  identity: WorkerSessionPlacementIdentity & { expectedStorePath?: string },
   assertCurrent: () => void,
   run: (recovery: PreparedWorkerWorkspaceRecovery) => Promise<T>,
 ) => Promise<T>;

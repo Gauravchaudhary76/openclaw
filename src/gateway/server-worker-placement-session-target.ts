@@ -272,6 +272,7 @@ export async function resolveWorkerPlacementSessionTarget(params: {
   sessionKey: string;
   agentId: string;
   expectedTarget?: Awaited<ReturnType<typeof resolveGatewaySessionStoreTargetInWorker>>;
+  expectedStorePath?: string;
   expectedEntry?: Pick<
     InternalSessionEntry,
     "lifecycleRevision" | "worktree" | "repositoryWorkspaceId" | "deviceFolder"
@@ -358,6 +359,8 @@ export async function resolveWorkerPlacementSessionTarget(params: {
           });
     assertRoutingCurrent(params.config);
     if (
+      (params.expectedStorePath !== undefined &&
+        initialTarget.storePath !== params.expectedStorePath) ||
       initialTarget.storePath !== expected.storePath ||
       initialTarget.canonicalKey !== expected.canonicalKey ||
       initialTarget.agentId !== expected.agentId ||

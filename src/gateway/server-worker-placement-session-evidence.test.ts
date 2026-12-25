@@ -49,7 +49,10 @@ import { observeMainThreadSql } from "../test-utils/main-thread-sql-spies.test-s
 import { createDesktopSessionRegistry } from "./desktop/session-registry.js";
 import { createGatewayWorkerPlacementReclaimBarriers } from "./server-worker-placement-reclaim.js";
 import { createWorkerPlacementSessionEvidenceResolver as createResolver } from "./server-worker-placement-session-evidence.js";
-import { loadWorkerPlacementSessionRuntimeModule } from "./server-worker-placement-session-target.js";
+import {
+  createWorkerWorkspaceRecoveryPreparer,
+  loadWorkerPlacementSessionRuntimeModule,
+} from "./server-worker-placement-session-target.js";
 import * as sessionStoreKey from "./session-store-key.js";
 import { REQUEST } from "./worker-environments/placement-dispatch-test-fixtures.js";
 import { createHarness } from "./worker-environments/placement-dispatch-test-harness.js";
@@ -178,24 +181,30 @@ describe("worker placement session evidence", () => {
         >(async () => {});
         const warn = vi.fn();
         const runtime = await loadWorkerPlacementSessionRuntimeModule();
+        const loadSessionRuntime = async () => ({
+          ...runtime,
+          managedWorktrees: {
+            findLiveByOwner: async () => ({
+              id: "old-tree",
+              ownerId: run.sessionKey,
+              path: stateDir,
+            }),
+          },
+        });
         const barriers = createGatewayWorkerPlacementReclaimBarriers({
           placements,
-          loadSessionRuntime: async () => ({
-            ...runtime,
-            managedWorktrees: {
-              findLiveByOwner: async () => ({
-                id: "old-tree",
-                ownerId: run.sessionKey,
-                path: stateDir,
-              }),
-            },
-          }),
+          loadSessionRuntime,
           cancelSessionWork: cancel,
           revokeSessionAuthority: vi.fn(),
+        });
+        const withPreparedRecovery = createWorkerWorkspaceRecoveryPreparer({
+          loadSessionRuntime,
+          getConfig: () => ({}),
         });
         const harness = await createHarness(database, placements, {
           workspacePath: stateDir,
           ...barriers,
+          withPreparedRecovery,
         });
         const active = await harness.service.dispatch(base);
         const evidence = await resolvePlacementEvidence(active);
@@ -234,9 +243,17 @@ describe("worker placement session evidence", () => {
         if (typeof evidence !== "object" || active.state !== "active") {
           throw new Error("Expected active retained cron");
         }
+        const wrongStore = path.join(stateDir, "wrong.sqlite");
+        await expect(
+          withPreparedRecovery(
+            { ...run, expectedStorePath: wrongStore },
+            () => {},
+            async () => {},
+          ),
+        ).rejects.toThrow("changed before workspace recovery");
         await idle.reclaimRetainedCron(active, {
           ...evidence,
-          storePath: path.join(stateDir, "wrong.sqlite"),
+          storePath: wrongStore,
         });
         expect(cancel).not.toHaveBeenCalled();
         expect((await placements.getAsync(base.sessionId))?.state).toBe("active");
@@ -247,6 +264,9 @@ describe("worker placement session evidence", () => {
           state: "reclaimed",
           sessionKey: base.sessionKey,
         });
+        const saved = harness.log.indexOf("workspace:reconcile");
+        expect(saved).toBeGreaterThanOrEqual(0);
+        expect(harness.log.indexOf("teardown:destroy")).toBeGreaterThan(saved);
         expect(cancel).toHaveBeenCalled();
         for (const call of cancel.mock.calls) {
           expect(call[0]).toMatchObject({
