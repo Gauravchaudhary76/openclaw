@@ -42,7 +42,7 @@ const history = sequence([
   message("peer-reply", "user", "The checklist is ready.", { ...peer, replyToId: "self-reply" }),
   message("peer-last", "user", "I checked the mobile controls too.", peer),
   message("answer-one", "assistant", "The first answer."),
-  message("answer-two", "assistant", "The second answer."),
+  message("answer-two", "assistant", "The second answer.", { replyToId: "peer-last" }),
 ]);
 async function preparePage(
   page: Page,
@@ -169,6 +169,9 @@ suite.define(() => {
         await page.locator(".sidebar-footer-bar__home").click();
         const panel = page.locator('openclaw-assistant-panel-content[destination="home"]');
         await panel.locator(".chat-group.assistant .chat-group-messages").first().waitFor();
+        const direct = panel.locator('.chat-group.assistant:has([data-entry-id="answer-one"])');
+        await direct.getByText("The first answer.", { exact: true }).waitFor();
+        expect(await direct.locator(".chat-reply-attribution").count()).toBe(0);
         await replyButton(panel, "Replying to Jordan Lee").waitFor();
         if (process.env.OPENCLAW_UI_E2E_ARTIFACT_DIR) {
           await page
@@ -239,7 +242,7 @@ suite.define(() => {
   );
 
   it.each(["explicit", "current", "automatic"])(
-    "omits excerpts only for an adjacent %s reply",
+    "shows context for a %s reply when the prompt is hidden",
     async (replyKind) => {
       const source = message("adjacent-prompt", "user", "Check the release checklist.", {
         ...peer,
@@ -273,7 +276,12 @@ suite.define(() => {
           );
           const older = page.locator('.chat-group.assistant:has([data-entry-id="older-answer"])');
           await page.locator('[data-entry-id="older-answer"]').waitFor();
-          await replyButton(adjacent, "Replying to Jordan Lee").waitFor();
+          await adjacent.getByText("The checklist looks good.", { exact: true }).waitFor();
+          if (replyKind === "automatic") {
+            expect(await adjacent.locator(".chat-reply-attribution").count()).toBe(0);
+          } else {
+            await replyButton(adjacent, "Replying to Jordan Lee").waitFor();
+          }
           await replyButton(older, "Replying to Jordan Lee").waitFor();
           expect(await adjacent.locator(".chat-reply-attribution__excerpt").count()).toBe(0);
           expect(await older.locator(".chat-reply-attribution__excerpt").textContent()).toBe(
@@ -376,7 +384,7 @@ suite.define(() => {
         "resumed-answer",
         "assistant",
         "The checklist is ready to share.",
-        { runId: "announce:review-complete" },
+        { runId: "announce:review-complete", replyToId: "review-prompt" },
         { ...openAiAuthor, phase: "final_answer", stopReason: "stop" },
       ),
     ]);
@@ -443,7 +451,10 @@ suite.define(() => {
           { runId: "edit-run" },
           { toolName: "edit", toolCallId: "edit-rule" },
         ),
-        message("edit-answer", "assistant", "The rule is fixed.", { runId: "edit-run" }),
+        message("edit-answer", "assistant", "The rule is fixed.", {
+          runId: "edit-run",
+          ...(shared ? { replyToId: "edit-prompt" } : {}),
+        }),
       ]);
       await suite.withPage(
         { viewport: { width: 1200, height: 900 }, locale: "en-US" },

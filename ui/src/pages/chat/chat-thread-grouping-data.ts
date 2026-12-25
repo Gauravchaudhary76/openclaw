@@ -271,7 +271,7 @@ export function groupPreparedChatMessages(
       if (item.role === "user" || item.role === "assistant") {
         for (const source of item.messages) {
           if (source.hasVisibleContent) {
-            previousMessageId = persistedMessageEntryId(source.message) ?? undefined;
+            previousMessageId = persistedMessageEntryId(source.message) ?? source.key;
           }
         }
       }
@@ -309,8 +309,16 @@ export function groupPreparedChatMessages(
       continue;
     }
     if (shared && (item.kind === "stream" || sender)) {
-      item.replyToSender = sender;
-      item.replyToMessage = message;
+      const runId = item.runId;
+      if (runId) {
+        currentReplies.add(runId);
+      }
+      const prompt =
+        runId && message && persistedSteerTargetRunId(message.message) !== runId
+          ? runPrompts.get(runId)
+          : undefined;
+      item.replyToMessage = prompt ?? message;
+      item.replyToSender = prompt ? normalizeMessage(prompt.message).sender : sender;
     }
   }
   let activityBoundary = false;

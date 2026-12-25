@@ -423,8 +423,8 @@ const deliveredSend = (automation?: object) => ({
 it("keeps one reply header when a context handoff is recorded after commentary starts", async () => {
   const run = { runId: "run-a" };
   const messages = [
-    turn("p1", "user", "Earlier", bob),
     prompt,
+    unrelated,
     { ...turn("a3", "assistant", "Checking the layout", run), ...openAIModel, phase: "commentary" },
     {
       ...turn("a4", "assistant", "", {
@@ -477,6 +477,25 @@ const ownerParticipant: ContextSession = {
   participants: [{ identity: { id: "alice", type: "profile" }, label: "Alice" }],
 };
 it.each<ReplyContext>([
+  [
+    "adjacent unlinked WhatsApp and owner",
+    [
+      turn("p1", "user", "Earlier", {
+        senderId: "wa-user",
+        senderName: "Alice",
+        senderIdentity: {
+          type: "observation",
+          pluginId: "whatsapp",
+          accountId: "default",
+          senderKind: "unknown",
+          id: "wa-user",
+        },
+      }),
+      turn("p2", "user", "When?", person("gateway-owner", "Alice")),
+      turn("a3", "assistant", "At noon"),
+    ],
+    [],
+  ],
   ["owned run", [prompt, unrelated, linkedAnswer], ["Alice"]],
   ["1:1 current prompt", [prompt, linkedAnswer], []],
   ["1:1 older prompt", [prompt, olderPrompt, linkedAnswer], ["Alice"]],
