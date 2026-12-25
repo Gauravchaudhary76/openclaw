@@ -535,14 +535,15 @@ it.each([
   expect(container.querySelector(replyName)).toBeNull();
 });
 
-it.each(["keyed", "unkeyed", "hidden", "answered", "prior command"] as const)(
+it.each(["keyed", "unkeyed", "hidden", "answered", "prior command", "prior wake"] as const)(
   "keeps the original prompt through an exec continuation (%s)",
   async (mode) => {
     const keyed = mode !== "unkeyed";
-    const hidden = mode === "hidden" || mode === "answered" || mode === "prior command";
+    const prior = mode === "prior command" || mode === "prior wake";
+    const hidden = mode === "hidden" || mode === "answered" || prior;
     const check = { runId: "check" };
     const messages = [
-      ...(mode === "prior command"
+      ...(prior
         ? [
             turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
             {
@@ -554,10 +555,18 @@ it.each(["keyed", "unkeyed", "hidden", "answered", "prior command"] as const)(
               ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
               toolName: "exec",
               toolCallId: "done",
-              details: { status: "completed" },
+              details: { status: mode === "prior wake" ? "running" : "completed" },
             },
             {
-              ...turn("finished", "assistant", "Finished", { runId: "earlier" }, 1.3),
+              ...turn(
+                "finished",
+                "assistant",
+                "Finished",
+                mode === "prior wake"
+                  ? { runId: "settled", turnBoundary: true, continuation: { source: "exec" } }
+                  : { runId: "earlier" },
+                1.3,
+              ),
               stopReason: "stop",
             },
           ]

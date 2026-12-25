@@ -101,7 +101,11 @@ function resolveResumedRuns(history: TranscriptHistory) {
         (launches.size === 0
           ? promptCount === 1
           : launches.size === 1 && current && launches.has(current));
-      origins.set(runId, supported && current === turnRun ? turnRun : null);
+      const origin = supported && current === turnRun ? turnRun : null;
+      origins.set(runId, origin);
+      if (resuming === "exec" && origin && launches.get(origin)?.size === 1) {
+        launches.delete(origin);
+      }
     }
     resuming = undefined;
     current = origins.get(runId) ?? runId;
