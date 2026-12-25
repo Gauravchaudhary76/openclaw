@@ -420,6 +420,25 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
+it("keeps a direct answer unlabeled across tool activity without a run ID", async () => {
+  const { container, start } = threadView(
+    replyProps(
+      [
+        turn("p1", "user", "Earlier", bob),
+        turn("p2", "user", "Ready?", alice),
+        turn("a3", "assistant", "Checking"),
+        { ...turn("t4", "toolResult", "Passed"), toolName: "exec", toolCallId: "check" },
+        turn("a5", "assistant", "Ready"),
+      ],
+      { showToolCalls: true },
+    ),
+  );
+  await start();
+  expectEntryText(container, "a3", "Checking");
+  expectEntryText(container, "a5", "Ready");
+  expect(container.querySelector(replyName)).toBeNull();
+});
+
 it("keeps one reply header when a context handoff is recorded after commentary starts", async () => {
   const run = { runId: "run-a" };
   const messages = [
@@ -495,6 +514,22 @@ it.each<ReplyContext>([
       turn("a3", "assistant", "At noon"),
     ],
     [],
+  ],
+  [
+    "missing run prompt",
+    [prompt, turn("a4", "assistant", "At noon", { runId: "run-b" })],
+    [],
+    outsideParticipant,
+  ],
+  [
+    "intervening senderless prompt",
+    [
+      prompt,
+      turn("p3", "user", "Any update?"),
+      turn("a4", "assistant", "At noon", { runId: "run-a" }),
+    ],
+    ["Alice"],
+    outsideParticipant,
   ],
   ["owned run", [prompt, unrelated, linkedAnswer], ["Alice"]],
   ["1:1 current prompt", [prompt, linkedAnswer], []],

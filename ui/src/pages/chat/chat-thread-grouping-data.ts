@@ -262,6 +262,7 @@ export function groupPreparedChatMessages(
     states[index] = next;
   }
   let previousMessageId: string | undefined;
+  let directPromptKey: string | undefined;
   for (const [index, item] of result.entries()) {
     const { sender, message, turnSource } = states[index]!;
     if (item.kind === "group" || item.kind === "stream") {
@@ -284,6 +285,9 @@ export function groupPreparedChatMessages(
         assistantGroupIsIndependentBoundary(item) ||
         item.messages.some((source) => assistantMessageIsDeliveredSend(source.message))
       ) {
+        if (item.role !== "tool") {
+          directPromptKey = undefined;
+        }
         continue;
       }
       const currentRun = item.messages.some((source) => source.replyTarget?.kind === "current")
@@ -308,17 +312,30 @@ export function groupPreparedChatMessages(
     } else if (item.kind !== "stream") {
       continue;
     }
-    if (shared && (item.kind === "stream" || sender)) {
+    if (shared && turnSource && !isInterSessionMessage(turnSource.message)) {
       const runId = item.runId;
       if (runId) {
         currentReplies.add(runId);
       }
-      const prompt =
-        runId && message && persistedSteerTargetRunId(message.message) !== runId
-          ? runPrompts.get(runId)
+      const steer = persistedSteerTargetRunId(turnSource.message);
+      const prompt = runId && steer !== runId ? runPrompts.get(runId) : undefined;
+      if (runId && !prompt) {
+        const latestRun = steer ?? userTurnRunId(turnSource.message);
+        if (latestRun && latestRun !== runId) {
+          continue;
+        }
+      }
+      const author = prompt ? normalizeMessage(prompt.message).sender : sender;
+      const source = prompt ?? message;
+      if (!source || !author || source.key === directPromptKey) {
+        continue;
+      }
+      directPromptKey =
+        (persistedMessageEntryId(source.message) ?? source.key) === item.replyPreviousMessageId
+          ? source.key
           : undefined;
-      item.replyToMessage = prompt ?? message;
-      item.replyToSender = prompt ? normalizeMessage(prompt.message).sender : sender;
+      item.replyToMessage = source;
+      item.replyToSender = author;
     }
   }
   let activityBoundary = false;
