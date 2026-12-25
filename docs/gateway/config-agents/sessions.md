@@ -156,7 +156,7 @@ Keys under `session.maintenance`:
 
 - Preview cleanup with `openclaw sessions cleanup --dry-run --enforce`. Run it now with `openclaw sessions cleanup --enforce`.
 - Disk cleanup deletes data when an agent is over budget: old reset and delete archives first, then unreferenced history, then the oldest sessions archived by `maxEntries`. Sessions you archived yourself are kept.
-- Pinned sessions, sessions with active work, and conversations that created an enabled automation are not archived. They can keep the store above its limits.
+- Pinned sessions, sessions with active work, and conversations that created an enabled automation are not archived. Cleanup also keeps cron runs with open descendants, even on another agent. These sessions count toward `maxEntries` and can keep the store above the limit.
 - Archiving or deleting such a conversation yourself asks for confirmation and pauses its automations.
 - `openclaw doctor --fix` removes the retired `rotateBytes` key.
 

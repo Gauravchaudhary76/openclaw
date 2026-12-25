@@ -292,11 +292,12 @@ Cleanup applies the `session.maintenance` settings
 - `pruneAfter` archives old sessions and keeps their transcripts. It also removes
   old, unreferenced transcript files.
 - `maxEntries` (default 5000) limits unarchived sessions. Overflow is archived.
-  Pinned and active sessions are kept and still count, so a store can stay above
-  the limit. Unpin or delete sessions to reduce it.
+  Pinned sessions, active work, and cron runs with open descendants still count,
+  so a store can stay above the limit.
 - When an agent is over its disk budget, sessions that `maxEntries` archived can be
   **deleted** automatically, oldest first. Sessions archived by age or by you are kept.
-- Temporary automation sessions are deleted, not archived.
+- Temporary automation sessions are deleted, not archived. Cleanup keeps a cron
+  run while a session it spawned is still open, even on another agent.
 - Group and thread sessions are kept.
 
 Cleanup does not touch cron run history

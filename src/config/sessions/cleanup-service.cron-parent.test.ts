@@ -1,0 +1,168 @@
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  type OpenClawTestState,
+  withOpenClawTestState,
+} from "../../test-utils/openclaw-test-state.js";
+import { clearRuntimeConfigSnapshot, setRuntimeConfigSnapshot } from "../runtime-snapshot.js";
+import { runSessionsCleanup } from "./cleanup-service.js";
+import {
+  type SessionAccessScope,
+  deleteSessionEntryLifecycle,
+  loadSessionEntry,
+  patchSessionEntryCore,
+  replaceSessionEntry,
+  upsertSessionEntryCore,
+} from "./session-accessor.js";
+import { observeSessionMaintenanceCompletion } from "./session-accessor.sqlite-maintenance-completion.test-support.js";
+import * as children from "./session-entry-children-read.js";
+import { resolveSqliteTargetFromSessionStorePath } from "./session-sqlite-target.js";
+import * as targets from "./targets-runtime.js";
+import type { SessionEntry } from "./types.js";
+
+const day = 86_400_000;
+afterEach(() => {
+  vi.restoreAllMocks();
+  clearRuntimeConfigSnapshot();
+});
+
+function seed(scope: SessionAccessScope, entry: SessionEntry) {
+  return patchSessionEntryCore(scope, () => entry, {
+    fallbackEntry: entry,
+    replaceEntry: true,
+    skipMaintenance: true,
+  });
+}
+
+async function setup(
+  state: OpenClawTestState,
+  pressure: "age" | "cap" | "read failure",
+  mode: "warn" | "enforce",
+) {
+  const cfg = {
+    agents: { entries: { main: {}, research: {} }, ownership: "explicit" as const },
+    session: {
+      maintenance: {
+        mode,
+        pruneAfter: "30d",
+        maxEntries: pressure === "cap" ? 1 : 5000,
+        maxDiskBytes: false as const,
+      },
+    },
+  };
+  setRuntimeConfigSnapshot(cfg, cfg);
+  const main = {
+    agentId: "main",
+    storePath: path.join(state.sessionsDir("main"), "sessions.json"),
+  };
+  const parent = { ...main, sessionKey: "agent:main:cron:check:run:old" };
+  const child = { agentId: "research", sessionKey: "agent:research:dashboard:open" };
+  const sibling = {
+    ...main,
+    sessionKey:
+      pressure === "read failure" ? "agent:main:hook:unused" : "agent:main:cron:check:run:unused",
+  };
+  const now = Date.now();
+  const updatedAt = now - (pressure === "cap" ? 2 : 31) * day;
+  await seed(parent, { sessionId: "old", updatedAt });
+  await seed(child, {
+    sessionId: "open",
+    updatedAt: now - day,
+    spawnedBy: parent.sessionKey,
+    parentSessionId: "old",
+  });
+  await seed(sibling, { sessionId: "unused", updatedAt: updatedAt - 1 });
+  return { cfg, main, parent, child, sibling, now };
+}
+
+it.each(["age", "cap", "read failure"] as const)(
+  "keeps an exact cron parent across agents during cleanup: %s",
+  (pressure) =>
+    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+      const { cfg, main, parent, child, sibling, now } = await setup(state, pressure, "warn");
+      await replaceSessionEntry(
+        { ...main, sessionKey: "agent:main:main" },
+        { sessionId: "main", updatedAt: now },
+      );
+      const lookup = vi.spyOn(children, "listSessionChildEntriesReadOnly");
+      if (pressure === "read failure") {
+        lookup.mockRejectedValue(new Error("unavailable children"));
+      }
+      const run = (dryRun = false) =>
+        runSessionsCleanup({ cfg, opts: { enforce: true, dryRun }, targets: [main] });
+      const preview = (await run(true)).previewResults[0];
+      await run();
+      expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+      expect(loadSessionEntry(child)?.spawnedBy).toBe(parent.sessionKey);
+      expect(loadSessionEntry(sibling)).toBeUndefined();
+      expect(pressure === "cap" ? preview?.cappedKeys : preview?.staleKeys).toEqual(
+        new Set([sibling.sessionKey]),
+      );
+      expect(lookup).toHaveBeenCalled();
+      lookup.mockRestore();
+      if (pressure === "read failure") {
+        await deleteSessionEntryLifecycle({
+          agentId: child.agentId,
+          storePath: path.join(state.sessionsDir(child.agentId), "sessions.json"),
+          target: { canonicalKey: child.sessionKey, storeKeys: [child.sessionKey] },
+          archiveTranscript: false,
+        });
+        expect(loadSessionEntry(child)).toBeUndefined();
+      } else {
+        await replaceSessionEntry(child, { ...loadSessionEntry(child)!, archivedAt: now });
+      }
+      const retry = (await run(true)).previewResults[0];
+      expect(pressure === "cap" ? retry?.cappedKeys : retry?.staleKeys).toEqual(
+        new Set([parent.sessionKey]),
+      );
+      await run();
+      expect(loadSessionEntry(parent)).toBeUndefined();
+    }),
+);
+
+it("does not discover child stores without an exact cron removal candidate", () =>
+  withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+    const cfg = {
+      session: {
+        maintenance: { mode: "warn" as const, pruneAfter: "30d", maxDiskBytes: false as const },
+      },
+    };
+    setRuntimeConfigSnapshot(cfg, cfg);
+    const main = {
+      agentId: "main",
+      storePath: path.join(state.sessionsDir("main"), "sessions.json"),
+    };
+    const recent = { ...main, sessionKey: "agent:main:cron:check:run:recent" };
+    const sibling = { ...main, sessionKey: "agent:main:hook:old" };
+    await replaceSessionEntry(recent, { sessionId: "recent", updatedAt: Date.now() });
+    await replaceSessionEntry(sibling, { sessionId: "unused", updatedAt: Date.now() - 31 * day });
+    const discover = vi.spyOn(targets, "resolveAllAgentSessionStoreTargetsAsync");
+    const lookup = vi.spyOn(children, "listSessionChildEntriesReadOnly");
+    for (const dryRun of [true, false]) {
+      await runSessionsCleanup({ cfg, opts: { enforce: true, dryRun }, targets: [main] });
+    }
+    expect(loadSessionEntry(sibling)).toBeUndefined();
+    expect(loadSessionEntry(recent)?.sessionId).toBe("recent");
+    expect(discover).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+  }));
+
+it.each(["age", "cap"] as const)(
+  "protects a cross-agent parent on a write-triggered %s sweep",
+  (pressure) =>
+    withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+      const { main, parent, child, sibling, now } = await setup(state, pressure, "enforce");
+      const sqlite = resolveSqliteTargetFromSessionStorePath(main.storePath, {
+        agentId: main.agentId,
+      }).path;
+      const swept = observeSessionMaintenanceCompletion(sqlite, { automatic: true });
+      await upsertSessionEntryCore(
+        { ...main, sessionKey: "agent:main:main" },
+        { sessionId: "main", updatedAt: now },
+      );
+      await swept;
+      expect(loadSessionEntry(sibling)).toBeUndefined();
+      expect(loadSessionEntry(parent)?.sessionId).toBe("old");
+      expect(loadSessionEntry(child)?.spawnedBy).toBe(parent.sessionKey);
+    }),
+);

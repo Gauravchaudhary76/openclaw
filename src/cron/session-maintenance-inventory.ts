@@ -189,6 +189,7 @@ export async function withCronRunMaintenance(
     env: NodeJS.ProcessEnv;
     assertCurrent: () => void;
     stores: readonly SessionStoreTarget[];
+    ancestry?: ReturnType<typeof watchSessionAncestry>;
   },
   consume: (inventory: {
     deletedAgents: ReadonlySet<string>;
@@ -208,7 +209,8 @@ export async function withCronRunMaintenance(
           targets.push({ agentId, storePath });
         }
       }
-      using ancestry = watchSessionAncestry();
+      using owned = params.ancestry ? undefined : watchSessionAncestry();
+      const ancestry = params.ancestry ?? owned!;
       await consume({
         deletedAgents,
         assertCurrent() {

@@ -34,7 +34,10 @@ import {
 } from "./session-history-eviction.js";
 import { resolveSqliteTargetFromSessionStorePath } from "./session-sqlite-target.js";
 import { planSessionEntryMaintenance } from "./store-maintenance-plan.js";
-import { collectSessionMaintenancePreserveKeysForStore } from "./store-maintenance-preserve.js";
+import {
+  collectSessionMaintenancePreserveKeysForStore,
+  prepareCronParentPreservation,
+} from "./store-maintenance-preserve.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
   countUnarchivedSessionEntries,
@@ -259,8 +262,6 @@ async function previewStoreCleanup(params: {
     modelRunPruned,
     archived: totalArchived,
     capArchived,
-    pruned,
-    capped,
   } = planSessionEntryMaintenance({
     maintenance: params.maintenance,
     initialUnarchivedCount: countUnarchivedSessionEntries(previewStore),
@@ -285,6 +286,20 @@ async function previewStoreCleanup(params: {
       keys.add(key);
     },
   });
+  using parents = await prepareCronParentPreservation(
+    params.target,
+    [...staleKeys, ...cappedKeys].map((sessionKey) => ({
+      sessionKey,
+      expectedEntry: beforeStore[sessionKey],
+    })),
+  );
+  for (const key of parents?.keys ?? []) {
+    staleKeys.delete(key);
+    cappedKeys.delete(key);
+    previewStore[key] = beforeStore[key]!;
+  }
+  const pruned = staleKeys.size;
+  const capped = cappedKeys.size + capArchived;
   const archived = totalArchived - capArchived;
   const entryCleanupArtifactPaths = new Set(params.snapshot.retainedArtifactPaths);
   for (const keys of [modelRunPrunedKeys, staleKeys, cappedKeys, dmScopeRetiredKeys]) {

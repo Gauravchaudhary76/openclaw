@@ -5,9 +5,11 @@ import {
   collectSessionControllerTargets,
   collectSessionMutationIdentities,
 } from "../../sessions/session-controller.lifecycle.js";
+import { parseCronRunScopeSuffix } from "../../sessions/session-key-utils.js";
 import { prepareUnfinishedGitHubPublicationKeys } from "../../state/github-publication-session-lifecycles.js";
 import { resolveExplicitIncognitoAgentSqliteTarget } from "../../state/openclaw-agent-db.paths.js";
 import { preparePersonalSessionPins } from "../../state/user-preferences-session-pins.js";
+import type { SessionEntryRemovalPlan } from "./session-accessor.sqlite-lifecycle-types.js";
 import { SqliteSessionMutationConflictError } from "./session-mutation-conflict-error.js";
 import {
   addSessionMaintenancePreserveKeys,
@@ -182,4 +184,55 @@ export async function collectSessionMaintenancePreserveKeysForStore(params: {
   } finally {
     prepared.dispose();
   }
+}
+
+export async function prepareCronParentPreservation(
+  scope: { agentId: string; storePath?: string; env?: NodeJS.ProcessEnv },
+  removals: readonly SessionEntryRemovalPlan[],
+) {
+  const candidates = removals.flatMap(({ sessionKey, expectedEntry }) =>
+    expectedEntry && parseCronRunScopeSuffix(sessionKey).runId
+      ? [{ sessionKey, entry: expectedEntry }]
+      : [],
+  );
+  if (!candidates.length) {
+    return undefined;
+  }
+  const { withCronRunMaintenance } = await import("../../cron/session-maintenance-inventory.js");
+  const { watchSessionAncestry } = await import("./session-registry-maintenance.js");
+  const ancestry = watchSessionAncestry();
+  let parents: Set<string> | undefined;
+  try {
+    await withCronRunMaintenance(
+      {
+        env: scope.env ?? process.env,
+        stores: scope.storePath ? [{ agentId: scope.agentId, storePath: scope.storePath }] : [],
+        ancestry,
+        assertCurrent: ancestry.assertCurrent,
+      },
+      async ({ readAncestors, deletedAgents, assertCurrent }) => {
+        if (deletedAgents.has(scope.agentId)) {
+          return;
+        }
+        parents = await readAncestors(candidates);
+        assertCurrent();
+      },
+    );
+  } catch {
+    parents = undefined;
+  }
+  const keys = new Set(
+    candidates
+      .filter(({ sessionKey }) => !parents || parents.has(sessionKey))
+      .map(({ sessionKey }) => sessionKey),
+  );
+  return {
+    keys,
+    assertCurrent() {
+      if (keys.size < candidates.length) {
+        ancestry.assertCurrent();
+      }
+    },
+    [Symbol.dispose]: ancestry[Symbol.dispose],
+  };
 }
