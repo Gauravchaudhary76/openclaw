@@ -155,7 +155,7 @@ export type SessionEntryLifecycleMutationParams = {
   activeSessionKey?: string;
   maintenanceOverride?: Partial<ResolvedSessionMaintenanceConfig>;
   skipMaintenance?: boolean;
-  captureArtifactCleanupError?: boolean;
+  captureArtifactCleanupError?: boolean | "publication";
   allowCanonicalRepair?: boolean;
   afterUpsertsInTransaction?: (database: OpenClawAgentDatabase) => void;
   creation?: SessionLifecycleCreation;
