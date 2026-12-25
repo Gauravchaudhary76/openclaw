@@ -227,6 +227,7 @@ export function groupPreparedChatMessages(
     if (item.role === "user") {
       for (const source of item.messages) {
         const runId = userTurnRunId(source.message);
+        previousRun = runId ?? undefined;
         if (runId) {
           runPrompts.set(runId, runPrompts.has(runId) ? null : source);
           promptCounts.set(runId, (promptCounts.get(runId) ?? 0) + 1);

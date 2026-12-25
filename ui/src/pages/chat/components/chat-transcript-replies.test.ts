@@ -420,15 +420,33 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
-it.each([true, false])(
-  "keeps the original prompt through an exec continuation (keyed: %s)",
-  async (keyed) => {
+it.each(["keyed", "unkeyed", "hidden"] as const)(
+  "keeps the original prompt through an exec continuation (%s)",
+  async (mode) => {
+    const keyed = mode !== "unkeyed";
+    const hidden = mode === "hidden";
     const check = { runId: "check" };
     const messages = [
       turn("p1", "user", "Earlier", bob),
       keyedPrompt("build"),
-      { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
-      turn("a4", "assistant", "Building", { runId: "build" }),
+      ...(hidden
+        ? [
+            {
+              ...turn("a3", "assistant", "", { runId: "build" }),
+              ...openAIModel,
+              stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "job", name: "exec", arguments: {} }],
+            },
+            {
+              ...turn("a4", "toolResult", "Started", { runId: "build" }),
+              toolName: "exec",
+              toolCallId: "job",
+            },
+          ]
+        : [
+            { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
+            turn("a4", "assistant", "Building", { runId: "build" }),
+          ]),
       {
         ...turn("a5", keyed ? "assistant" : "toolResult", "Checking", {
           ...(keyed ? check : {}),
@@ -439,12 +457,18 @@ it.each([true, false])(
       },
       turn("a6", "assistant", "Verified", check),
     ];
-    const props = threadProps("resume", "agent:main:dashboard:resume", messages);
+    const props = threadProps("resume", "agent:main:dashboard:resume", messages, {
+      showToolCalls: !hidden,
+    });
     const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
     await start();
     expectEntryText(container, "a6", "Verified");
-    expect(container.querySelectorAll(replyName)).toHaveLength(1);
-    expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
+    if (hidden) {
+      expect(container.querySelector('[data-entry-id="a4"]')).toBeNull();
+    } else {
+      expect(container.querySelectorAll(replyName)).toHaveLength(1);
+      expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
+    }
     const search = getTranscriptState(props.paneId).search;
     search.toggle();
     search.setQuery(compileTranscriptSearch("Verified"));
