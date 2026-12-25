@@ -232,21 +232,44 @@ export async function readPlacementSessionIdentityEvidence(
                     ? [{ index, key: result.sessionKey, baseSessionKey }]
                     : [];
                 });
-                if (runs.length) {
-                  const rows = await reader.readExactEntries(
-                    {
-                      ...scope,
-                      sessionKeys: [
-                        ...new Set(runs.flatMap((run) => [run.key, run.baseSessionKey])),
-                      ],
-                      projection: "sharing",
-                    },
-                    signal,
-                  );
+                const readCronRuns = async (batch: typeof runs): Promise<void> => {
+                  if (!batch.length) {
+                    return;
+                  }
+                  let rows;
+                  try {
+                    rows = await reader.readExactEntries(
+                      {
+                        ...scope,
+                        sessionKeys: [
+                          ...new Set(batch.flatMap((run) => [run.key, run.baseSessionKey])),
+                        ],
+                        projection: "sharing",
+                      },
+                      signal,
+                    );
+                  } catch (error) {
+                    signal?.throwIfAborted();
+                    assertCurrent();
+                    if (error instanceof AggregateError) {
+                      throw error;
+                    }
+                    if (batch.length === 1) {
+                      evidence[expectDefined(batch[0], "cron identity").index] = {
+                        status: "unknown",
+                        reason: "read-failed",
+                      };
+                      return;
+                    }
+                    const middle = Math.floor(batch.length / 2);
+                    await readCronRuns(batch.slice(0, middle));
+                    await readCronRuns(batch.slice(middle));
+                    return;
+                  }
                   const entries = new Map(
                     rows.entries.map(({ sessionKey, entry }) => [sessionKey, entry]),
                   );
-                  for (const { index, key, baseSessionKey } of runs) {
+                  for (const { index, key, baseSessionKey } of batch) {
                     const exact = entries.get(key);
                     const base = entries.get(baseSessionKey);
                     const marker = exact?.cronRunContinuation;
@@ -265,7 +288,8 @@ export async function readPlacementSessionIdentityEvidence(
                       };
                     }
                   }
-                }
+                };
+                await readCronRuns(runs);
               } catch (error) {
                 signal?.throwIfAborted();
                 assertCurrent();

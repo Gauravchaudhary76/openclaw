@@ -303,7 +303,18 @@ describe("worker placement session evidence", () => {
       db.prepare(
         "UPDATE session_nodes SET entry_json = ?, entry_valid = 0 WHERE session_key = ?",
       ).run("{", base.sessionKey);
-      expect(await resolvePlacementEvidence(run)).toBe("unknown");
+      const absent = localPlacement("absent", "agent:main:dashboard:absent");
+      const healthy = localPlacement("done", "agent:main:cron:healthy:run:done");
+      await writeSession(healthy, {
+        cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+      });
+      const resolve = await createResolver([run, absent, healthy]);
+      expect(await resolve(run)).toBe("unknown");
+      expect(await resolve(absent)).toBe("absent");
+      expect(await resolve(healthy)).toMatchObject({
+        kind: "retained-cron",
+        sessionKey: healthy.sessionKey,
+      });
     }));
 
   it.each([false, true])(
