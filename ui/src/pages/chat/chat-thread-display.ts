@@ -44,6 +44,8 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
   const origins = new Map<string, string | null>();
   const pending = new Set<string>();
   const launches = new Map<string | null, Set<string>>();
+  const sessions = new Map<string, { origin: string | null; call: string }>();
+  const polls = new Map<string, string>();
   let promptCount = 0;
   let turnRun: string | null = null;
   let current: string | undefined;
@@ -67,14 +69,38 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
     const runId = transcriptRunId(item.message);
     if (!historyHasMore && !resuming) {
       for (const tool of extractToolCardsCached(item.message)) {
-        if (tool.name !== "exec") {
-          continue;
-        }
         const owner = tool.runId ?? runId ?? current ?? turnRun;
         const origin = owner && (origins.get(owner) ?? owner);
-        const calls = launches.get(origin) ?? new Set<string>();
         const key = tool.callId ?? tool.id;
         const details = asNullableRecord(tool.details);
+        if (tool.name === "process") {
+          const pollKey = JSON.stringify([owner, key]);
+          const args = asNullableRecord(tool.args);
+          if (args?.action === "poll" && typeof args.sessionId === "string") {
+            polls.set(pollKey, args.sessionId);
+          }
+          const session = polls.get(pollKey);
+          const launch = session && sessions.get(session);
+          if (launch && tool.exitCode !== undefined) {
+            const calls = launches.get(launch.origin);
+            calls?.delete(launch.call);
+            if (!calls?.size) {
+              launches.delete(launch.origin);
+            }
+            sessions.delete(session);
+            polls.delete(pollKey);
+          }
+          continue;
+        }
+        const mcp = tool.name.includes("__")
+          ? tool.outputText?.match(
+              /^The MCP server is still working on this call; it now runs in the background as session ([^\s.]+)\./,
+            )?.[1]
+          : undefined;
+        if (tool.name !== "exec" && !mcp) {
+          continue;
+        }
+        const calls = launches.get(origin) ?? new Set<string>();
         if (
           tool.exitCode !== undefined ||
           typeof details?.durationMs === "number" ||
@@ -85,6 +111,13 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
           calls.delete(key);
         } else {
           calls.add(key);
+          const session =
+            details?.sessionId ??
+            mcp ??
+            tool.outputText?.match(/^Command still running \(session ([^,\s]+), pid /m)?.[1];
+          if (typeof session === "string") {
+            sessions.set(session, { origin, call: key });
+          }
         }
         if (calls.size) {
           launches.set(origin, calls);
@@ -97,8 +130,10 @@ function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean
       const candidate = current ?? turnRun;
       if (candidate && hasTerminalRunOutcome(item.message, candidate)) {
         pending.delete(candidate);
-        turnRun = null;
-        current = undefined;
+        if (!launches.has(candidate)) {
+          turnRun = null;
+          current = undefined;
+        }
       }
       continue;
     }

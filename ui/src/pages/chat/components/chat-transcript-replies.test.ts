@@ -477,6 +477,7 @@ it.each([
   "completed before interruption",
   "older page missing",
   "partial with launch",
+  "MCP then shell",
 ])("does not link an exec continuation to an intervening prompt (%s)", async (mode) => {
   const partial = mode === "older page missing" || mode === "partial with launch";
   const messages = [
@@ -484,13 +485,21 @@ it.each([
     ...(mode === "queued" || partial
       ? []
       : [turn("a3", "assistant", "Building", { runId: "build" })]),
-    ...(mode === "completed before interruption"
+    ...(mode === "completed before interruption" || mode === "MCP then shell"
       ? [
           {
-            ...turn("job", "toolResult", "Started", { runId: "build" }, 3.2),
-            toolName: "exec",
+            ...turn(
+              "job",
+              "toolResult",
+              mode === "MCP then shell"
+                ? "The MCP server is still working on this call; it now runs in the background as session remote-1."
+                : "Started",
+              { runId: "build" },
+              3.2,
+            ),
+            toolName: mode === "MCP then shell" ? "mcp__shared__build" : "exec",
             toolCallId: "job",
-            details: { status: "running" },
+            details: mode === "MCP then shell" ? undefined : { status: "running" },
           },
           {
             ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 3.5),
@@ -504,7 +513,7 @@ it.each([
       "Review?",
       mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
     ),
-    ...(mode === "partial with launch"
+    ...(mode === "partial with launch" || mode === "MCP then shell"
       ? [
           {
             ...turn("visible", "toolResult", "Started", { runId: "review" }, 4.1),
@@ -522,7 +531,10 @@ it.each([
           ),
         )
       : []),
-    ...(mode === "queued" || partial || mode === "completed before interruption"
+    ...(mode === "queued" ||
+    partial ||
+    mode === "MCP then shell" ||
+    mode === "completed before interruption"
       ? [
           {
             ...turn("prior", "assistant", "Reviewed", { runId: "review" }, 4.5),
@@ -575,11 +587,13 @@ it.each([
   "prior wake",
   "sandbox",
   "sandbox failure",
+  "polled",
+  "unkeyed final",
 ] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
   const keyed = mode !== "unkeyed";
   const sandbox = mode === "sandbox" || mode === "sandbox failure";
-  const prior = mode === "prior command" || mode === "prior wake" || sandbox;
-  const hidden = mode === "hidden" || mode === "answered" || prior;
+  const prior = mode === "prior command" || mode === "prior wake" || mode === "polled" || sandbox;
+  const hidden = mode === "hidden" || mode === "answered" || mode === "unkeyed final" || prior;
   const check = { runId: "check" };
   const messages = [
     ...(prior
@@ -591,7 +605,13 @@ it.each([
             content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
           },
           {
-            ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
+            ...turn(
+              "result",
+              "toolResult",
+              mode === "polled" ? "Command still running (session earlier-1, pid 22)." : "Done",
+              { runId: "earlier" },
+              1.2,
+            ),
             toolName: "exec",
             toolCallId: "done",
             details: sandbox
@@ -604,8 +624,34 @@ it.each([
                     toolName: "exec",
                   },
                 ).details
-              : { status: mode === "prior wake" ? "running" : "completed" },
+              : { status: mode === "prior wake" || mode === "polled" ? "running" : "completed" },
           },
+          ...(mode === "polled"
+            ? [
+                {
+                  ...turn("poll-call", "assistant", "", { runId: "earlier" }, 1.23),
+                  stopReason: "toolUse",
+                  content: [
+                    {
+                      type: "toolCall",
+                      id: "poll",
+                      name: "process",
+                      arguments: { action: "poll", sessionId: "earlier-1" },
+                    },
+                  ],
+                },
+                {
+                  ...turn("poll-result", "toolResult", "Done", { runId: "earlier" }, 1.25),
+                  toolName: "process",
+                  toolCallId: "poll",
+                  details: projectToolResultDetails(
+                    { status: "completed", sessionId: "earlier-1", exitCode: 0 },
+                    1024,
+                    { toolName: "process" },
+                  ).details,
+                },
+              ]
+            : []),
           {
             ...turn(
               "finished",
@@ -639,10 +685,16 @@ it.each([
           { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
           turn("a4", "assistant", "Building", { runId: "build" }),
         ]),
-    ...(mode === "answered"
+    ...(mode === "answered" || mode === "unkeyed final"
       ? [
           {
-            ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 4.5),
+            ...turn(
+              "posted",
+              "assistant",
+              "I'll report back",
+              mode === "unkeyed final" ? {} : { runId: "build" },
+              4.5,
+            ),
             stopReason: "stop",
           },
         ]
