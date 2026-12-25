@@ -312,16 +312,19 @@ export function groupPreparedChatMessages(
     } else if (item.kind !== "stream") {
       continue;
     }
-    if (shared && turnSource && !isInterSessionMessage(turnSource.message)) {
+    if (shared && turnSource) {
       const runId = item.runId;
       if (runId) {
         currentReplies.add(runId);
       }
       const steer = persistedSteerTargetRunId(turnSource.message);
       const prompt = runId && steer !== runId ? runPrompts.get(runId) : undefined;
-      if (runId && !prompt) {
+      if (!prompt) {
         const latestRun = steer ?? userTurnRunId(turnSource.message);
-        if (latestRun && latestRun !== runId) {
+        if (
+          isInterSessionMessage(turnSource.message) ||
+          (runId && latestRun && latestRun !== runId)
+        ) {
           continue;
         }
       }

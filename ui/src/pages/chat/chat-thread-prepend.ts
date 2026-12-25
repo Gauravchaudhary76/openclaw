@@ -173,7 +173,14 @@ export function prependOlderChatItems(
     [...(facts.currentReplies ?? [])].some(
       (runId) =>
         count(pageFacts.prompts, runId) !== count(seamFacts.prompts, runId) &&
-        count(facts.prompts, runId) < 2,
+        count(facts.prompts, runId) < 2 &&
+        (!seamFacts.currentReplies?.has(runId) ||
+          retainedItems.some(
+            (item, index) =>
+              index >= turn.index &&
+              (item.kind === "group" || item.kind === "stream") &&
+              item.runId === runId,
+          )),
     ) ||
     (archived !== undefined &&
       [...head, ...retainedItems.slice(0, turn.index)].some((item) => item.key === archived))

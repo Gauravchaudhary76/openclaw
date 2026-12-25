@@ -521,16 +521,18 @@ it.each<ReplyContext>([
     [],
     outsideParticipant,
   ],
-  [
-    "intervening senderless prompt",
-    [
-      prompt,
-      turn("p3", "user", "Any update?"),
-      turn("a4", "assistant", "At noon", { runId: "run-a" }),
-    ],
+  ...[
+    turn("p3", "user", "Any update?"),
+    {
+      ...turn("p3", "user", "Task finished", { senderSession: { sessionKey: "agent:main:other" } }),
+      provenance: { kind: "inter_session", sourceTool: "sessions_send" },
+    },
+  ].map((middle): ReplyContext => [
+    `intervening ${middle.content}`,
+    [prompt, middle, turn("a4", "assistant", "At noon", { runId: "run-a" })],
     ["Alice"],
     outsideParticipant,
-  ],
+  ]),
   ["owned run", [prompt, unrelated, linkedAnswer], ["Alice"]],
   ["1:1 current prompt", [prompt, linkedAnswer], []],
   ["1:1 older prompt", [prompt, olderPrompt, linkedAnswer], ["Alice"]],
