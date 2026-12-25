@@ -420,6 +420,39 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
+it.each(["keyed", "unkeyed", "later unnamed message"])(
+  "does not link an exec continuation to an intervening prompt (%s)",
+  async (mode) => {
+    const messages = [
+      keyedPrompt("build"),
+      turn("a3", "assistant", "Building", { runId: "build" }),
+      turn(
+        "p4",
+        "user",
+        "Review?",
+        mode === "unkeyed" ? bob : { ...bob, idempotencyKey: "review:user" },
+      ),
+      turn("a5", "assistant", "Checking", {
+        runId: "check",
+        turnBoundary: true,
+        continuation: { source: "exec" },
+      }),
+      ...(mode === "later unnamed message" ? [turn("p6", "user", "Unrelated")] : []),
+      turn("a7", "assistant", "Verified", { runId: "check" }),
+    ];
+    const props = threadProps("interrupted", "agent:main:dashboard:interrupted", messages);
+    const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
+    await start();
+    const search = getTranscriptState(props.paneId).search;
+    search.toggle();
+    search.setQuery(compileTranscriptSearch("Verified"));
+    rerender();
+    await flushDeferredRowPrune();
+    expectEntryText(container, "a7", "Verified");
+    expect(container.querySelector(replyName)).toBeNull();
+  },
+);
+
 it.each(["keyed", "unkeyed", "hidden"] as const)(
   "keeps the original prompt through an exec continuation (%s)",
   async (mode) => {

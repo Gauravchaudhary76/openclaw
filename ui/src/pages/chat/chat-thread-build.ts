@@ -529,6 +529,7 @@ export function buildChatItems(
       hiddenKeys.size ? hiddenKeys : undefined,
       facts,
       onset,
+      historyItems,
     );
   if (mode === "history") {
     return group(items);

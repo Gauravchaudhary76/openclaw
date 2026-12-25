@@ -33,6 +33,7 @@ export function groupChatDisplayItems(
   hidden?: ReadonlySet<string>,
   facts?: ChatItemsFacts,
   streamOnset?: Extract<ChatItem, { kind: "stream" }>,
+  history?: readonly Extract<ChatItem, { kind: "message" }>[],
 ): Array<ChatItem | MessageGroup> {
   const projectYields = (source: ChatItem[], complete?: ChatItem[]) =>
     projectSessionsYieldItems(source, props.showToolCalls, complete);
@@ -74,7 +75,13 @@ export function groupChatDisplayItems(
   }
   const grouped = groupMessages(
     projected,
-    { items: complete, people: props.replyPeople, localPerson: props.replyLocalPerson, facts },
+    {
+      items: complete,
+      history,
+      people: props.replyPeople,
+      localPerson: props.replyLocalPerson,
+      facts,
+    },
     props.showReasoning ? props.reasoning : undefined,
     props.showReasoning,
   );
