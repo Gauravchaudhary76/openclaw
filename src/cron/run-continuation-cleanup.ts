@@ -180,7 +180,7 @@ async function withIdleCronRun(
 }
 
 export async function retireIdleCronRunPlacement(
-  sessionKey: string,
+  { sessionKey, storePath }: { sessionKey: string; storePath: string },
   sessionId: string,
   retire: (assertIdle: () => void) => Promise<boolean>,
   signal?: AbortSignal,
@@ -192,10 +192,6 @@ export async function retireIdleCronRunPlacement(
   }
   const context = captureOpenClawStateWorkerContext();
   const agentId = resolveAgentIdFromSessionKey(sessionKey);
-  const storePath = resolveSessionStorePathCore(getRuntimeConfig().session?.store, {
-    agentId,
-    env: context.environment,
-  });
   return withIdleCronRun(
     { sessionKey, sessionId, storePath, context, signal },
     async (assertIdle) => {

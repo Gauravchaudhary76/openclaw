@@ -16,7 +16,7 @@ export type PlacementSessionEvidence =
   | "current"
   | "absent"
   | "unknown"
-  | { kind: "retained-cron"; sessionKey: string };
+  | { kind: "retained-cron"; sessionKey: string; storePath: string };
 export type PlacementSessionEvidenceResolver = (
   placement: WorkerSessionPlacementIdentity,
 ) => Promise<PlacementSessionEvidence>;
@@ -187,7 +187,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
     if (typeof evidence === "object") {
       const { retireIdleCronRunPlacement } = await import("../../cron/run-continuation-cleanup.js");
       return retireIdleCronRunPlacement(
-        evidence.sessionKey,
+        evidence,
         placement.sessionId,
         async (assertIdle) => {
           const reading = deps.placements.prepareRuntimeRefresh(placement.sessionId);

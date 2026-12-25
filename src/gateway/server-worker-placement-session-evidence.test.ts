@@ -189,6 +189,7 @@ describe("worker placement session evidence", () => {
         createSessionEvidenceResolver: async () => async () => ({
           kind: "retained-cron",
           sessionKey: run.sessionKey,
+          storePath: resolveSessionStorePathCore(undefined, { agentId: "main" }),
         }),
         reportChanges: (operation) => operation(),
         warn: vi.fn(),
@@ -229,37 +230,49 @@ describe("worker placement session evidence", () => {
       expect(await resolvePlacementEvidence(run)).toBe("unknown");
     }));
 
-  it("retires an idle retained run after its job base is removed", () =>
-    withEvidenceState(async () => {
-      setRuntimeConfigSnapshot({});
-      const run = localPlacement("old", "agent:main:cron:job:run:old");
-      const child = localPlacement("child", "agent:main:dashboard:open");
-      await writeSession(run, {
-        cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
-      });
-      await writeSession(child, { spawnedBy: run.sessionKey, parentSessionId: run.sessionId });
-      const placements = createWorkerSessionPlacementStore({
-        database: openOpenClawStateDatabase(),
-        now: () => 1000,
-      });
-      await placements.startDispatch({
-        agentId: run.agentId,
-        sessionKey: run.sessionKey,
-        sessionId: run.sessionId,
-      });
-      const retirement = createPlacementSessionRetirement({
-        placements,
-        environments: { get: () => undefined },
-        forceDestroyEnvironment: vi.fn(),
-        createSessionEvidenceResolver: createResolver,
-        reportChanges: (operation) => operation(),
-        warn: vi.fn(),
-      });
-      await retirement.reconcile();
-      expect(await placements.getAsync(run.sessionId)).toBeUndefined();
-      expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
-      expect(sessionAccessor.loadSessionEntry(child)?.spawnedBy).toBe(run.sessionKey);
-    }));
+  it.each([false, true])(
+    "retires an idle retained run after its job base is removed (store changed: %s)",
+    (changed) =>
+      withEvidenceState(async (stateDir) => {
+        setRuntimeConfigSnapshot({});
+        const run = localPlacement("old", "agent:main:cron:job:run:old");
+        const child = localPlacement("child", "agent:main:dashboard:open");
+        await writeSession(run, {
+          cronRunContinuation: { lifecycleRevision: "rev", phase: "ready", basePersisted: true },
+        });
+        await writeSession(child, { spawnedBy: run.sessionKey, parentSessionId: run.sessionId });
+        if (changed) {
+          configureStore(
+            path.join(stateDir, "custom", "agents", "{agentId}", "sessions", "sessions.json"),
+          );
+        }
+        expect(await resolvePlacementEvidence(run)).toMatchObject({
+          kind: "retained-cron",
+          sessionKey: run.sessionKey,
+        });
+        const placements = createWorkerSessionPlacementStore({
+          database: openOpenClawStateDatabase(),
+          now: () => 1000,
+        });
+        await placements.startDispatch({
+          agentId: run.agentId,
+          sessionKey: run.sessionKey,
+          sessionId: run.sessionId,
+        });
+        const retirement = createPlacementSessionRetirement({
+          placements,
+          environments: { get: () => undefined },
+          forceDestroyEnvironment: vi.fn(),
+          createSessionEvidenceResolver: createResolver,
+          reportChanges: (operation) => operation(),
+          warn: vi.fn(),
+        });
+        await retirement.reconcile();
+        expect(await placements.getAsync(run.sessionId)).toBeUndefined();
+        expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
+        expect(sessionAccessor.loadSessionEntry(child)?.spawnedBy).toBe(run.sessionKey);
+      }),
+  );
 
   it("retires a settled cron placement after rollover without deleting its lineage", () =>
     withEvidenceState(async () => {
@@ -272,7 +285,11 @@ describe("worker placement session evidence", () => {
       expect(await resolvePlacementEvidence(run)).toBe("current");
       await writeSession({ ...base, sessionId: "next" });
       const resolve = await createResolver([base, run]);
-      const retained = { kind: "retained-cron", sessionKey: run.sessionKey };
+      const retained = {
+        kind: "retained-cron",
+        sessionKey: run.sessionKey,
+        storePath: resolveSessionStorePathCore(undefined, { agentId: "main" }),
+      };
       expect(await resolve(run)).toEqual(retained);
       expect(await resolve(base)).toEqual(retained);
       const placements = createWorkerSessionPlacementStore({

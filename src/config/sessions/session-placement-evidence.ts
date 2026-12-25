@@ -30,7 +30,7 @@ export type PlacementSessionIdentityProbe = {
   sessionKey: string;
 };
 
-type PlacementIdentityEvidence = SessionIdentityEvidenceResult & { rolledOverCronRun?: true };
+type PlacementIdentityEvidence = SessionIdentityEvidenceResult & { retainedCronStorePath?: string };
 
 export async function readPlacementSessionIdentityEvidence(
   cfg: OpenClawConfig,
@@ -166,6 +166,7 @@ export async function readPlacementSessionIdentityEvidence(
         const agents = new Map(inventory.agents.map((agent) => [agent.agentId, agent]));
         type IdentityRead = {
           database: Readonly<{ agentId: string; path: string }>;
+          storePath: string;
           identities: SessionIdentityEvidenceIdentity[];
           indexes: number[];
         };
@@ -179,10 +180,11 @@ export async function readPlacementSessionIdentityEvidence(
                 : { status: "unknown", reason: "read-failed" };
             continue;
           }
-          for (const { database } of observed.reads) {
+          for (const { database, target } of observed.reads) {
             const key = JSON.stringify(database);
             const group: IdentityRead = groups.get(key) ?? {
               database,
+              storePath: target.storePath,
               identities: [],
               indexes: [],
             };
@@ -259,7 +261,7 @@ export async function readPlacementSessionIdentityEvidence(
                       evidence[index] = {
                         status: "current",
                         sessionKey: key,
-                        rolledOverCronRun: true,
+                        retainedCronStorePath: group.storePath,
                       };
                     }
                   }
@@ -305,7 +307,7 @@ export async function readPlacementSessionIdentityEvidence(
     }
     if (changed) {
       for (const { index } of disk) {
-        if (results[index]?.status === "absent" || results[index]?.rolledOverCronRun) {
+        if (results[index]?.status === "absent" || results[index]?.retainedCronStorePath) {
           results[index] = { status: "unknown", reason: "read-failed" };
         }
       }

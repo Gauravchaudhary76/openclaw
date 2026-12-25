@@ -80,8 +80,12 @@ export async function createWorkerPlacementSessionEvidenceResolver(
       const subject = placement && subjects.get(placement);
       if (subject && subject.evidence !== "current" && result.status !== "absent") {
         subject.evidence =
-          result.status === "current" && result.rolledOverCronRun
-            ? { kind: "retained-cron", sessionKey: result.sessionKey }
+          result.status === "current" && result.retainedCronStorePath
+            ? {
+                kind: "retained-cron",
+                sessionKey: result.sessionKey,
+                storePath: result.retainedCronStorePath,
+              }
             : result.status;
       }
     }
