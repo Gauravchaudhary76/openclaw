@@ -46,6 +46,10 @@ function resolveResumedRuns(history: TranscriptHistory) {
     resuming ||= Boolean(readProjectedContinuation(item.message));
     const runId = transcriptRunId(item.message);
     if (!runId) {
+      if (current && hasTerminalRunOutcome(item.message, current)) {
+        pending.delete(current);
+        current = undefined;
+      }
       continue;
     }
     if (resuming && current !== runId && !origins.has(runId)) {
