@@ -590,6 +590,32 @@ describe("older-page prepend reuse", () => {
     expect(source("wake-full", [...earlier, ...recent])).toBeUndefined();
   });
 
+  it("reuses one-person history with an exec wake in the retained tail", () => {
+    resetChatThreadState();
+    const corpus = createPrependCorpus(3_000, { solo: true });
+    corpus.push(
+      message("late", "assistant", 1e9, "Build passed", {
+        __openclaw: {
+          id: "late",
+          seq: 1e9,
+          runId: "late",
+          turnBoundary: true,
+          continuation: { source: "exec" },
+        },
+      }),
+    );
+    const options = { replyLocalPerson: "local" };
+    build("solo-wake", corpus.slice(1_000), options);
+    const sizes = seamBuilds(() => build("solo-wake", corpus, options));
+    expect(sizes.reduce((total, size) => total + size, 0)).toBeLessThan(1_100);
+    const other = message("other", "user", 0, "Earlier", {
+      __openclaw: { id: "other", senderId: "alice" },
+    });
+    const joined = build("solo-wake", [other, ...corpus], options).at(-1);
+    expect(joined?.kind === "group" && joined.replyShared).toBe(true);
+    resetChatThreadState();
+  });
+
   it("builds only an older page and its seam turns", () => {
     resetChatThreadState();
     const corpus = createPrependCorpus(3_000);

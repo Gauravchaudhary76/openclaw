@@ -47,7 +47,7 @@ type ReplyState = {
 };
 
 export type ReplyAttributionContext = {
-  resumedRuns?: ReadonlyMap<string, string | null>;
+  resolveResumedRuns?: () => ReadonlyMap<string, string | null>;
   items?: ChatItem[];
   people?: readonly string[];
   localPerson?: string;
@@ -188,7 +188,7 @@ export function groupPreparedChatMessages(
   const context = replyContext.items
     ? groupChatItems(replyContext.items, preparation, visibleReasoning, undefined, showReasoning)
     : result;
-  const { people: sessionPeople, localPerson, resumedRuns } = replyContext;
+  const { people: sessionPeople, localPerson } = replyContext;
   const people = new Set(sessionPeople);
   const untypedSenders: SenderIdentity[] = [];
   const runPrompts = new Map<string, MessageGroup["messages"][number] | null>();
@@ -245,6 +245,10 @@ export function groupPreparedChatMessages(
     );
   }
   const shared = people.size >= 2;
+  const resumedRuns =
+    shared && context.some((item) => item.kind === "notice" && item.handoffBoundary)
+      ? replyContext.resolveResumedRuns?.()
+      : undefined;
   const lastReplyByPromptRun = new Map<string, unknown>();
   if (replyContext.facts) {
     Object.assign(replyContext.facts, {

@@ -499,11 +499,11 @@ it.each(["keyed", "unkeyed", "later unnamed message", "answered"])(
   },
 );
 
-it.each(["keyed", "unkeyed", "hidden"] as const)(
+it.each(["keyed", "unkeyed", "hidden", "answered"] as const)(
   "keeps the original prompt through an exec continuation (%s)",
   async (mode) => {
     const keyed = mode !== "unkeyed";
-    const hidden = mode === "hidden";
+    const hidden = mode === "hidden" || mode === "answered";
     const check = { runId: "check" };
     const messages = [
       turn("p1", "user", "Earlier", bob),
@@ -526,6 +526,14 @@ it.each(["keyed", "unkeyed", "hidden"] as const)(
             { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
             turn("a4", "assistant", "Building", { runId: "build" }),
           ]),
+      ...(mode === "answered"
+        ? [
+            {
+              ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 4.5),
+              stopReason: "stop",
+            },
+          ]
+        : []),
       {
         ...turn("a5", keyed ? "assistant" : "toolResult", "Checking", {
           ...(keyed ? check : {}),

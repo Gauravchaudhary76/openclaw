@@ -53,7 +53,8 @@ function resolveResumedRuns(history: TranscriptHistory) {
       continue;
     }
     if (resuming && current !== runId && !origins.has(runId)) {
-      origins.set(runId, current && pending.size === 1 && pending.has(current) ? current : null);
+      const competing = pending.size > (current && pending.has(current) ? 1 : 0);
+      origins.set(runId, !competing && current ? current : null);
     }
     resuming = false;
     current = origins.get(runId) ?? runId;
@@ -116,11 +117,7 @@ export function groupChatDisplayItems(
     projected,
     {
       items: complete,
-      resumedRuns:
-        history &&
-        (complete ?? projected).some((item) => item.kind === "notice" && item.handoffBoundary)
-          ? resolveResumedRuns(history)
-          : undefined,
+      resolveResumedRuns: history ? () => resolveResumedRuns(history) : undefined,
       people: props.replyPeople,
       localPerson: props.replyLocalPerson,
       facts,
