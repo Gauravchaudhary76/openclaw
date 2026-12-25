@@ -47,7 +47,6 @@ type ReplyState = {
 };
 
 export type ReplyAttributionContext = {
-  resolveResumedRuns?: () => ReadonlyMap<string, string | null>;
   items?: ChatItem[];
   people?: readonly string[];
   localPerson?: string;
@@ -57,8 +56,7 @@ export type ReplyAttributionContext = {
 export type ReplyAttributionFacts = {
   people?: ReadonlySet<string>;
   prompts?: ReadonlyMap<string, number>;
-  lastReplyByPromptRun?: ReadonlyMap<string, unknown>;
-  hasResumedReplies?: boolean;
+  currentReplies?: ReadonlySet<string>;
 };
 
 const groupedSegments = new WeakMap<
@@ -245,18 +243,9 @@ export function groupPreparedChatMessages(
     );
   }
   const shared = people.size >= 2;
-  const resumedRuns =
-    shared && context.some((item) => item.kind === "notice" && item.handoffBoundary)
-      ? replyContext.resolveResumedRuns?.()
-      : undefined;
-  const lastReplyByPromptRun = new Map<string, unknown>();
+  const currentReplies = new Set<string>();
   if (replyContext.facts) {
-    Object.assign(replyContext.facts, {
-      people,
-      prompts: promptCounts,
-      lastReplyByPromptRun,
-      hasResumedReplies: Boolean(resumedRuns?.size),
-    });
+    Object.assign(replyContext.facts, { people, prompts: promptCounts, currentReplies });
   }
 
   const states: ReplyState[] = [];
@@ -273,12 +262,8 @@ export function groupPreparedChatMessages(
     states[index] = next;
   }
   let previousMessageId: string | undefined;
-  let directAnswer: { promptKey: string; runId?: string } | undefined;
   for (const [index, item] of result.entries()) {
     const { sender, message, turnSource } = states[index]!;
-    if (directAnswer && directAnswer.promptKey !== turnSource?.key) {
-      directAnswer = undefined;
-    }
     if (item.kind === "group" || item.kind === "stream") {
       item.replyPreviousMessageId = previousMessageId;
     }
@@ -286,7 +271,7 @@ export function groupPreparedChatMessages(
       if (item.role === "user" || item.role === "assistant") {
         for (const source of item.messages) {
           if (source.hasVisibleContent) {
-            previousMessageId = persistedMessageEntryId(source.message) ?? source.key;
+            previousMessageId = persistedMessageEntryId(source.message) ?? undefined;
           }
         }
       }
@@ -299,16 +284,13 @@ export function groupPreparedChatMessages(
         assistantGroupIsIndependentBoundary(item) ||
         item.messages.some((source) => assistantMessageIsDeliveredSend(source.message))
       ) {
-        if (item.role !== "tool") {
-          directAnswer = undefined;
-        }
         continue;
       }
       const currentRun = item.messages.some((source) => source.replyTarget?.kind === "current")
         ? item.runId
         : undefined;
       if (currentRun) {
-        lastReplyByPromptRun.set(currentRun, item.messages.at(-1)?.message);
+        currentReplies.add(currentRun);
       }
       const currentSource = currentRun ? runPrompts.get(currentRun) : undefined;
       if (turnSource) {
@@ -326,39 +308,9 @@ export function groupPreparedChatMessages(
     } else if (item.kind !== "stream") {
       continue;
     }
-    if (shared) {
-      const origin =
-        item.runId && !runPrompts.has(item.runId) ? resumedRuns?.get(item.runId) : undefined;
-      const runId = origin ?? item.runId;
-      if (item.kind === "group" && item.runId) {
-        lastReplyByPromptRun.set(item.runId, item.messages.at(-1)?.message);
-      }
-      const steer = turnSource && persistedSteerTargetRunId(turnSource.message);
-      const prompt = runId && steer !== runId ? runPrompts.get(runId) : undefined;
-      if (!prompt) {
-        if (origin !== undefined || !turnSource || isInterSessionMessage(turnSource.message)) {
-          continue;
-        }
-        const latestRun = steer ?? userTurnRunId(turnSource.message);
-        if (runId && latestRun && latestRun !== runId && !runId.startsWith("announce:")) {
-          continue;
-        }
-      }
-      const author = prompt ? normalizeMessage(prompt.message).sender : sender;
-      const source = prompt ?? message;
-      if (
-        !source ||
-        !author ||
-        (source.key === directAnswer?.promptKey && (!runId || runId === directAnswer.runId))
-      ) {
-        continue;
-      }
-      directAnswer =
-        (persistedMessageEntryId(source.message) ?? source.key) === item.replyPreviousMessageId
-          ? { promptKey: source.key, runId: runId ?? userTurnRunId(source.message) ?? undefined }
-          : undefined;
-      item.replyToMessage = source;
-      item.replyToSender = author;
+    if (shared && (item.kind === "stream" || sender)) {
+      item.replyToSender = sender;
+      item.replyToMessage = message;
     }
   }
   let activityBoundary = false;

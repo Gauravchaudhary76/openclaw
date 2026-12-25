@@ -172,14 +172,6 @@ export function resolveGroupReplyLine(
       ? resolveSource(source.message, sender, lookup, group.replyPreviousMessageId)
       : NO_REPLY_LINE;
   }
-  const source = group.replyToMessage;
-  if (
-    source &&
-    (!group.replyTurnSource || source.key === group.replyTurnSource.key) &&
-    (persistedMessageEntryId(source.message) ?? source.key) === group.replyPreviousMessageId
-  ) {
-    return NO_REPLY_LINE;
-  }
   return group.replyToSender
     ? resolveSource(
         group.replyToMessage?.message,

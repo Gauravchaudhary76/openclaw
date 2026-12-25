@@ -252,9 +252,10 @@ When a reply fails, a card explains why and offers what you can do:
 ### Chat transcript layout
 
 Your messages appear on the right. Assistant replies and tool output appear on the left.
-Shared chats show names and avatars. **Replying to** links quotes and replies to earlier messages, not direct answers. **From** opens the source session.
+Shared sessions show other participants' names and avatars. **Replying to** and
+**From** link to the original message or session.
 
-- Scroll up to pause auto-scroll. Select the down arrow (**Scroll to latest**) to resume.
+- Chat scrolls automatically near the bottom. Scroll up to pause. Select the down arrow (**Scroll to latest**) to resume.
 - In wide desktop panes, select a mark in the left margin to jump to its message.
 - **Ctrl+F** (**Cmd+F** on Mac) searches the chat, including collapsed sections. Escape closes search.
 - Enable **Settings → Labs → Speech bubbles** (off by default). For one chat, use **View → Speech bubbles** in the session menu.

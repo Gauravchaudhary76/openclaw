@@ -66,7 +66,6 @@ export function prependOlderChatItems(
   const added = input.messages.length - retained.length;
   if (
     !facts.history ||
-    facts.hasResumedReplies ||
     added <= 0 ||
     !isIdleTranscript(input) ||
     retained.some((message, index) => message !== input.messages[added + index])
@@ -156,7 +155,6 @@ export function prependOlderChatItems(
         !sameSeamItem(item, after[start + index]!, same) ||
         !sameSeamItem(retainedItems[turn.index + index]!, item, same),
     ) ||
-    pageFacts.hasResumedReplies ||
     pageFacts.modelBefore !== seamFacts.modelBefore ||
     pageFacts.fallbackBefore !== seamFacts.fallbackBefore ||
     [...(pageFacts.completionIds ?? [])].some(
@@ -167,14 +165,13 @@ export function prependOlderChatItems(
     ) ||
     facts.indexedDividers.some((message) => !headMessages.has(message)) ||
     (pageFacts.people?.size ?? 0) >= 2 !== (facts.people?.size ?? 0) >= 2 ||
-    [...(pageFacts.lastReplyByPromptRun?.keys() ?? [])].some(
+    [...(pageFacts.currentReplies ?? [])].some(
       (runId) =>
         count(facts.prompts, runId) !== count(seamFacts.prompts, runId) &&
         count(pageFacts.prompts, runId) < 2,
     ) ||
-    [...(facts.lastReplyByPromptRun ?? [])].some(
-      ([runId, lastReply]) =>
-        !headMessages.has(lastReply) &&
+    [...(facts.currentReplies ?? [])].some(
+      (runId) =>
         count(pageFacts.prompts, runId) !== count(seamFacts.prompts, runId) &&
         count(facts.prompts, runId) < 2,
     ) ||
@@ -214,9 +211,9 @@ export function prependOlderChatItems(
       ],
       people: pageFacts.people,
       prompts,
-      lastReplyByPromptRun: new Map([
-        ...(pageFacts.lastReplyByPromptRun ?? []),
-        ...(facts.lastReplyByPromptRun ?? []),
+      currentReplies: new Set([
+        ...(facts.currentReplies ?? []),
+        ...(pageFacts.currentReplies ?? []),
       ]),
     },
   };

@@ -434,7 +434,6 @@ export function buildCachedChatItems(
     previousInput.stream !== input.stream;
   if (
     previousInput &&
-    (!cached.facts?.hasResumedReplies || previousInput.historyHasMore === input.historyHasMore) &&
     sameChatItemsStructuralInput(
       previousInput,
       input,
