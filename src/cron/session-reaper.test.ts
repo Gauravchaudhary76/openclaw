@@ -150,6 +150,46 @@ describe("sweepCronRunSessions", () => {
     await expectSweep(now + 5 * 60_000, 1);
   });
 
+  it("checks a custom child store even when that store has no expiry due", async () => {
+    const stores = (id = "main") => path.join(tmpDir, id, "sessions.json");
+    const scheduler = createSessionReaperTimerHarness().createState(
+      cronTestDeps({
+        storePath: state!.statePath("cron/jobs.json"),
+        log,
+        nowMs: () => now,
+        resolveSessionStoreAgentIds: async () => ["main", "research"],
+        resolveSessionStorePath: stores,
+      }),
+    );
+    scheduler.store = { version: 1, jobs: [] };
+    const parent = {
+      agentId: "main",
+      storePath: stores("main"),
+      sessionKey: "agent:main:cron:job:run:old",
+    };
+    const child = {
+      agentId: "research",
+      storePath: stores("research"),
+      sessionKey: "agent:research:dashboard:kept",
+    };
+    await replaceSessionEntry(parent, { sessionId: "old", updatedAt: now });
+    await replaceSessionEntry(child, {
+      sessionId: "child",
+      updatedAt: now,
+      spawnedBy: parent.sessionKey,
+    });
+    await runCronSchedulerMaintenance(scheduler);
+    now += 25 * 3_600_000;
+    using expiry = vi.spyOn(maintenanceReads, "readExpiredCronRunEntriesInWorker");
+    await runCronSchedulerMaintenance(scheduler);
+    expect(expiry).toHaveBeenCalledTimes(1);
+    expect(sessionAccessor.loadSessionEntry(parent)?.sessionId).toBe("old");
+    await patchSessionEntryCore(child, () => ({ archivedAt: now }));
+    now += 5 * 60_000;
+    await runCronSchedulerMaintenance(scheduler);
+    expect(sessionAccessor.loadSessionEntry(parent)).toBeUndefined();
+  });
+
   it("batches retained parents across scheduled stores and retries after archival", async () => {
     const agents = ["main", "research", "work"];
     setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {}, work: {} } } });

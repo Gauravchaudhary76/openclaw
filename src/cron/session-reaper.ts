@@ -212,7 +212,7 @@ export async function sweepCronRunSessionStores(
   try {
     const complete = await withCronRunMaintenance(
       {
-        stores: due,
+        stores: params.stores,
         env: context.environment,
         assertCurrent,
       },
