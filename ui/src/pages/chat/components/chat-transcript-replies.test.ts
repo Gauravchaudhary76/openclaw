@@ -420,19 +420,37 @@ const deliveredSend = (automation?: object) => ({
   ...(automation ? { openclawAutomation: automation } : {}),
 });
 
+it("keeps the original prompt through an exec continuation", async () => {
+  const check = { runId: "check" };
+  const messages = [
+    turn("p1", "user", "Earlier", bob),
+    keyedPrompt("build"),
+    { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
+    turn("a4", "assistant", "Building", { runId: "build" }),
+    turn("a5", "assistant", "Checking", {
+      ...check,
+      turnBoundary: true,
+      continuation: { source: "exec" },
+    }),
+    turn("a6", "assistant", "Verified", check),
+  ];
+  const props = threadProps("resume", "agent:main:dashboard:resume", messages);
+  const { container, start } = threadView(props);
+  await start();
+  expectEntryText(container, "a6", "Verified");
+  expect(container.querySelectorAll(replyName)).toHaveLength(1);
+  expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
+});
+
 it("keeps a direct answer unlabeled across tool activity without a run ID", async () => {
-  const { container, start } = threadView(
-    replyProps(
-      [
-        turn("p1", "user", "Earlier", bob),
-        turn("p2", "user", "Ready?", alice),
-        turn("a3", "assistant", "Checking"),
-        { ...turn("t4", "toolResult", "Passed"), toolName: "exec", toolCallId: "check" },
-        turn("a5", "assistant", "Ready"),
-      ],
-      { showToolCalls: true },
-    ),
-  );
+  const messages = [
+    turn("p1", "user", "Earlier", bob),
+    turn("p2", "user", "Ready?", alice),
+    turn("a3", "assistant", "Checking"),
+    { ...turn("t4", "toolResult", "Passed"), toolName: "exec", toolCallId: "check" },
+    turn("a5", "assistant", "Ready"),
+  ];
+  const { container, start } = threadView(replyProps(messages, { showToolCalls: true }));
   await start();
   expectEntryText(container, "a3", "Checking");
   expectEntryText(container, "a5", "Ready");
@@ -522,9 +540,11 @@ it.each<ReplyContext>([
     outsideParticipant,
   ],
   ...[
+    turn("p3", "user", "Which room?", { ...bob, idempotencyKey: "run-b:user" }),
     turn("p3", "user", "Any update?"),
+    { ...turn("p3", "assistant", "Forwarded"), senderSession: { sessionKey: "agent:main:other" } },
     {
-      ...turn("p3", "user", "Task finished", { senderSession: { sessionKey: "agent:main:other" } }),
+      ...turn("p3", "user", "Task finished"),
       provenance: { kind: "inter_session", sourceTool: "sessions_send" },
     },
   ].map((middle): ReplyContext => [

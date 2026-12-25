@@ -81,22 +81,6 @@ const assistantGroups = (props: Partial<Props>) =>
 const forwarded = { provenance: { kind: "inter_session", sourceTool: "sessions_send" } };
 const projected = { senderSession: { sessionKey: "agent:other:main", agentId: "other" } };
 beforeEach(() => resetChatThreadState());
-it("attributes a late answer to its run, not the person who wrote in between", () => {
-  const question = profilePrompt("When?", 1, "alice", "Alice", {
-    id: "a",
-    idempotencyKey: "run-a:user",
-  });
-  const reply = assistantGroups({
-    messages: [
-      question,
-      profilePrompt("Which room?", 2, "bob", "Bob", { id: "b", idempotencyKey: "run-b:user" }),
-      assistantMessage("At noon", 3, { __openclaw: { id: "answer", runId: "run-a" } }),
-    ],
-  })[0];
-  expect(reply?.replyToMessage?.message).toBe(question);
-  expect(reply?.replyToSender?.name).toBe("Alice");
-  expect(reply?.replyPreviousMessageId).toBe("b");
-});
 it("does not treat a search-hidden source as a displayed adjacent message", () => {
   const groups = assistantGroups({
     searchOpen: true,

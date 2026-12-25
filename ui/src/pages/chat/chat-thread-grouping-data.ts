@@ -312,19 +312,19 @@ export function groupPreparedChatMessages(
     } else if (item.kind !== "stream") {
       continue;
     }
-    if (shared && turnSource) {
+    if (shared) {
       const runId = item.runId;
       if (runId) {
         currentReplies.add(runId);
       }
-      const steer = persistedSteerTargetRunId(turnSource.message);
+      const steer = turnSource && persistedSteerTargetRunId(turnSource.message);
       const prompt = runId && steer !== runId ? runPrompts.get(runId) : undefined;
       if (!prompt) {
+        if (!turnSource || isInterSessionMessage(turnSource.message)) {
+          continue;
+        }
         const latestRun = steer ?? userTurnRunId(turnSource.message);
-        if (
-          isInterSessionMessage(turnSource.message) ||
-          (runId && latestRun && latestRun !== runId && !runId.startsWith("announce:"))
-        ) {
+        if (runId && latestRun && latestRun !== runId && !runId.startsWith("announce:")) {
           continue;
         }
       }
