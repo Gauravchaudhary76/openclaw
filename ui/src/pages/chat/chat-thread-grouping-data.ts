@@ -323,7 +323,7 @@ export function groupPreparedChatMessages(
         const latestRun = steer ?? userTurnRunId(turnSource.message);
         if (
           isInterSessionMessage(turnSource.message) ||
-          (runId && latestRun && latestRun !== runId)
+          (runId && latestRun && latestRun !== runId && !runId.startsWith("announce:"))
         ) {
           continue;
         }

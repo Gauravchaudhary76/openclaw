@@ -320,7 +320,7 @@ suite.define(() => {
         "review-answer",
         "assistant",
         "Yes. I checked the changes, and the notes are ready to share.",
-        { runId: "reply-run" },
+        { runId: "announce:review-complete" },
         { ...openAiAuthor, phase: "final_answer", stopReason: "stop" },
       ),
     ]);
