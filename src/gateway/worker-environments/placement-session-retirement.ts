@@ -92,10 +92,7 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
       unregisterPreservation();
     };
   };
-  const retireCurrent = async (
-    placement: WorkerSessionPlacementRecord,
-    reason: "absent" | "retained-cron",
-  ): Promise<boolean> => {
+  const canRetireCurrent = (placement: WorkerSessionPlacementRecord) => {
     if (placement.turnClaim) {
       return false;
     }
@@ -110,7 +107,13 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
     ) {
       return false;
     }
-    if (placement.state === "provisioning") {
+    return placement.state !== "provisioning";
+  };
+  const retireCurrent = async (
+    placement: WorkerSessionPlacementRecord,
+    reason: "absent" | "retained-cron",
+  ): Promise<boolean> => {
+    if (!canRetireCurrent(placement)) {
       return false;
     }
     await deps.placements.retireSessionPlacementAsync({
@@ -134,48 +137,50 @@ export function createPlacementSessionRetirement(deps: PlacementSessionRetiremen
     const evidence = await resolveSessionEvidence(placement);
     signal?.throwIfAborted();
     if (typeof evidence === "object") {
-      const { retireIdleCronRunPlacement } = await import("../../cron/run-continuation-cleanup.js");
-      return retireIdleCronRunPlacement(
-        evidence,
-        placement.sessionId,
-        async (assertIdle) => {
-          const reading = deps.placements.prepareRuntimeRefresh(placement.sessionId);
-          const facts = await racePromiseWithAbortSignal(
-            reading,
-            signal,
-            (aborted) => aborted.reason,
-          ).catch((error: unknown) => {
-            if (signal?.aborted) {
-              void reading.then(
-                (late) => late.release(),
-                () => {},
-              );
-            }
-            throw error;
-          });
-          try {
-            const current = facts.placement;
-            if (!current) {
-              return true;
-            }
-            if (
-              facts.pendingResult ||
-              facts.move ||
-              current.sessionKey !== placement.sessionKey ||
-              current.agentId !== placement.agentId
-            ) {
-              return false;
-            }
+      const reading = deps.placements.prepareRuntimeRefresh(placement.sessionId);
+      const facts = await racePromiseWithAbortSignal(
+        reading,
+        signal,
+        (aborted) => aborted.reason,
+      ).catch((error: unknown) => {
+        if (signal?.aborted) {
+          void reading.then(
+            (late) => late.release(),
+            () => {},
+          );
+        }
+        throw error;
+      });
+      try {
+        const current = facts.placement;
+        if (!current) {
+          return true;
+        }
+        if (
+          !canRetireCurrent(current) ||
+          facts.pendingResult ||
+          facts.move ||
+          current.sessionKey !== placement.sessionKey ||
+          current.agentId !== placement.agentId
+        ) {
+          return false;
+        }
+        const { retireIdleCronRunPlacement } =
+          await import("../../cron/run-continuation-cleanup.js");
+        return await retireIdleCronRunPlacement(
+          evidence,
+          placement.sessionId,
+          async (assertIdle) => {
             signal?.throwIfAborted();
             facts.assertCurrent();
             assertIdle();
-            return await retireCurrent(current, evidence.kind);
-          } finally {
-            facts.release();
-          }
-        },
-        signal,
-      );
+            return retireCurrent(current, evidence.kind);
+          },
+          signal,
+        );
+      } finally {
+        facts.release();
+      }
     }
     if (evidence !== "absent") {
       return evidence === "current";

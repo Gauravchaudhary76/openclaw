@@ -8,6 +8,7 @@ import {
   withSessionEntriesFromStoreInWorker,
 } from "../config/sessions/session-entry-read-runtime.js";
 import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js";
+import { SessionAncestryChangedError } from "../config/sessions/session-registry-maintenance.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import { racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { getAgentEventLifecycleGeneration } from "../infra/agent-events.js";
@@ -112,7 +113,7 @@ export async function removeCronRunContinuationSessionIfIdle(
           });
         },
       ).catch((error: unknown) => {
-        if (deletionStarted) {
+        if (deletionStarted && !(error instanceof SessionAncestryChangedError)) {
           throw error;
         }
         assertCurrent();

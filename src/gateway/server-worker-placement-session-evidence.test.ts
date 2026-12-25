@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEnteredGate } from "../agents/entered-gate.test-support.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
-import { completeSessionDelivery } from "../infra/session-delivery-queue-storage.js";
+import * as deliveryQueue from "../infra/session-delivery-queue-storage.js";
 import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
 import * as lifecycle from "../sessions/session-controller.lifecycle.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
@@ -201,6 +201,7 @@ describe("worker placement session evidence", () => {
           warn: vi.fn(),
         });
         const abort = new AbortController();
+        using reads = vi.spyOn(deliveryQueue, "loadPendingSessionDeliveries");
         const reconciling = retirement.reconcile(abort.signal);
         try {
           if (busy) {
@@ -217,6 +218,7 @@ describe("worker placement session evidence", () => {
           }
           await reconciling;
           expect(destroy).not.toHaveBeenCalled();
+          expect(reads).not.toHaveBeenCalled();
           expect((await placements.getAsync(run.sessionId))?.state).toBe("active");
         } finally {
           gate.release();
@@ -415,7 +417,7 @@ describe("worker placement session evidence", () => {
       await retirement.reconcile();
       expect(placements.get(run.sessionId)?.sessionId).toBe(run.sessionId);
       expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
-      await completeSessionDelivery(delivery, context);
+      await deliveryQueue.completeSessionDelivery(delivery, context);
       await retirement.reconcile();
       expect(placements.get(run.sessionId)).toBeUndefined();
       expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");

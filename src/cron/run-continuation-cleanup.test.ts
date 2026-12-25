@@ -55,8 +55,8 @@ async function seedContinuation() {
 const withContinuation = (run: (context: QueueContext) => Promise<void>) =>
   withOpenClawTestState({ scenario: "minimal" }, async () => run(await seedContinuation()));
 
-it.each(["inventory", "children"] as const)(
-  "finalizes an acknowledged delivery while %s reads are unavailable",
+it.each(["inventory", "children", "new child"] as const)(
+  "finalizes an acknowledged delivery when cleanup defers: %s",
   (failure) =>
     withContinuation(async (context) => {
       const id = await enqueueUnclaimedSessionDeliveryFixture(
@@ -70,14 +70,27 @@ it.each(["inventory", "children"] as const)(
         context,
       );
       const unavailable = new Error("store unavailable");
-      const read =
-        failure === "inventory"
+      const child = { agentId: "main", sessionKey: "agent:main:dashboard:late" };
+      const remove = sessionAccessor.deleteSessionEntryLifecycle;
+      const attempt =
+        failure === "new child"
           ? vi
-              .spyOn(targets, "resolveAllAgentSessionStoreTargetsAsync")
-              .mockRejectedValueOnce(unavailable)
-          : vi
-              .spyOn(childReads, "listSessionChildEntriesReadOnly")
-              .mockRejectedValueOnce(unavailable);
+              .spyOn(sessionAccessor, "deleteSessionEntryLifecycle")
+              .mockImplementationOnce(async (params) => {
+                await upsertSessionEntryCore(child, {
+                  sessionId: "late",
+                  updatedAt: 1,
+                  spawnedBy: exact.sessionKey,
+                });
+                return remove(params);
+              })
+          : failure === "inventory"
+            ? vi
+                .spyOn(targets, "resolveAllAgentSessionStoreTargetsAsync")
+                .mockRejectedValueOnce(unavailable)
+            : vi
+                .spyOn(childReads, "listSessionChildEntriesReadOnly")
+                .mockRejectedValueOnce(unavailable);
       const deliver = vi.fn(async () => {});
       await drainPendingSessionDelivery({
         id,
@@ -88,9 +101,13 @@ it.each(["inventory", "children"] as const)(
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       });
       expect(deliver).toHaveBeenCalledOnce();
-      expect(read).toHaveBeenCalled();
+      expect(attempt).toHaveBeenCalled();
       expect(await queue.loadPendingSessionDeliveries(context)).toEqual([]);
       expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
+      if (failure === "new child") {
+        expect(loadSessionEntry(child)?.spawnedBy).toBe(exact.sessionKey);
+        await upsertSessionEntryCore(child, { archivedAt: Date.now() });
+      }
       await removeIdle(exact.sessionKey, undefined, context);
       expect(loadSessionEntry(exact)).toBeUndefined();
     }),
