@@ -33,13 +33,14 @@ export type ChatThreadDisplayProps = {
   searchQuery?: TranscriptSearchQuery;
   skillCommands?: readonly SlashCommandDef[];
   runWorking?: boolean;
+  historyHasMore?: boolean;
   replyPeople?: readonly string[];
   replyLocalPerson?: string;
 };
 
 type TranscriptHistory = readonly Extract<ChatItem, { kind: "message" }>[];
 
-function resolveResumedRuns(history: TranscriptHistory) {
+function resolveResumedRuns(history: TranscriptHistory, historyHasMore?: boolean) {
   const origins = new Map<string, string | null>();
   const pending = new Set<string>();
   const launches = new Map<string | null, Set<string>>();
@@ -74,7 +75,7 @@ function resolveResumedRuns(history: TranscriptHistory) {
         const calls = launches.get(origin) ?? new Set<string>();
         const key = tool.callId ?? tool.id;
         const status = asNullableRecord(tool.details)?.status;
-        if (status === "completed" || status === "failed") {
+        if (tool.exitCode !== undefined || status === "completed" || status === "failed") {
           calls.delete(key);
         } else {
           calls.add(key);
@@ -99,7 +100,7 @@ function resolveResumedRuns(history: TranscriptHistory) {
       const supported =
         resuming !== "exec" ||
         (launches.size === 0
-          ? promptCount === 1
+          ? !historyHasMore && promptCount === 1 && current && pending.has(current)
           : launches.size === 1 && current && launches.has(current));
       const origin = supported && current === turnRun ? turnRun : null;
       origins.set(runId, origin);
@@ -171,7 +172,9 @@ export function groupChatDisplayItems(
     projected,
     {
       items: complete,
-      resolveResumedRuns: history ? () => resolveResumedRuns(history) : undefined,
+      resolveResumedRuns: history
+        ? () => resolveResumedRuns(history, props.historyHasMore)
+        : undefined,
       people: props.replyPeople,
       localPerson: props.replyLocalPerson,
       facts,

@@ -165,6 +165,7 @@ export function projectChatTranscript(
     subagentWait: subagents.placedWait,
     questionPrompts: props.questionPrompts,
     loading: props.loading,
+    historyHasMore: props.historyPagination?.hasMore,
     replyPeople,
     replyLocalPerson: localParticipantIdentityKey(props.userId),
     searchOpen: search.open,

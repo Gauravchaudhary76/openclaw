@@ -2,6 +2,7 @@
 
 import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { projectToolResultDetails } from "../../../../../src/gateway/chat-display-projection.canvas.js";
 import type { GatewaySessionRow } from "../../../api/types.ts";
 import { flush, waitForSolid } from "../../../test-helpers/solid-settle.ts";
 import { createInitializationContext } from "../chat-application-context.test-support.ts";
@@ -474,10 +475,13 @@ it.each([
   "newer last",
   "queued",
   "completed before interruption",
+  "older page missing",
 ])("does not link an exec continuation to an intervening prompt (%s)", async (mode) => {
   const messages = [
-    keyedPrompt("build"),
-    ...(mode === "queued" ? [] : [turn("a3", "assistant", "Building", { runId: "build" })]),
+    ...(mode === "older page missing" ? [] : [keyedPrompt("build")]),
+    ...(mode === "queued" || mode === "older page missing"
+      ? []
+      : [turn("a3", "assistant", "Building", { runId: "build" })]),
     ...(mode === "completed before interruption"
       ? [
           {
@@ -506,7 +510,9 @@ it.each([
           ),
         )
       : []),
-    ...(mode === "queued" || mode === "completed before interruption"
+    ...(mode === "queued" ||
+    mode === "older page missing" ||
+    mode === "completed before interruption"
       ? [
           {
             ...turn("prior", "assistant", "Reviewed", { runId: "review" }, 4.5),
@@ -523,7 +529,22 @@ it.each([
     ...(mode === "later unnamed message" ? [turn("p6", "user", "Unrelated")] : []),
     turn("a7", "assistant", "Verified", { runId: "check" }),
   ];
-  const props = threadProps("interrupted", "agent:main:dashboard:interrupted", messages);
+  const props = threadProps(
+    "interrupted",
+    "agent:main:dashboard:interrupted",
+    messages,
+    mode === "older page missing"
+      ? {
+          transcriptMetadata: projectChatTranscriptMetadata({
+            key: "agent:main:dashboard:interrupted",
+            kind: "direct",
+            updatedAt: 1,
+            ...outsideParticipant,
+          }),
+          historyPagination: { hasMore: true, loading: false, onShowEarlier: vi.fn() },
+        }
+      : {},
+  );
   const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
   await start();
   const search = getTranscriptState(props.paneId).search;
@@ -535,102 +556,112 @@ it.each([
   expect(container.querySelector(replyName)).toBeNull();
 });
 
-it.each(["keyed", "unkeyed", "hidden", "answered", "prior command", "prior wake"] as const)(
-  "keeps the original prompt through an exec continuation (%s)",
-  async (mode) => {
-    const keyed = mode !== "unkeyed";
-    const prior = mode === "prior command" || mode === "prior wake";
-    const hidden = mode === "hidden" || mode === "answered" || prior;
-    const check = { runId: "check" };
-    const messages = [
-      ...(prior
-        ? [
-            turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
-            {
-              ...turn("call", "assistant", "", { runId: "earlier" }, 1.1),
-              stopReason: "toolUse",
-              content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
-            },
-            {
-              ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
-              toolName: "exec",
-              toolCallId: "done",
-              details: { status: mode === "prior wake" ? "running" : "completed" },
-            },
-            {
-              ...turn(
-                "finished",
-                "assistant",
-                "Finished",
-                mode === "prior wake"
-                  ? { runId: "settled", turnBoundary: true, continuation: { source: "exec" } }
-                  : { runId: "earlier" },
-                1.3,
-              ),
-              stopReason: "stop",
-            },
-          ]
-        : [turn("p1", "user", "Earlier", bob)]),
-      keyedPrompt("build"),
-      ...(hidden
-        ? [
-            {
-              ...turn("a3", "assistant", "", { runId: "build" }),
-              ...openAIModel,
-              stopReason: "toolUse",
-              content: [{ type: "toolCall", id: "job", name: "exec", arguments: {} }],
-            },
-            {
-              ...turn("a4", "toolResult", "Started", { runId: "build" }),
-              toolName: "exec",
-              toolCallId: "job",
-            },
-          ]
-        : [
-            { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
-            turn("a4", "assistant", "Building", { runId: "build" }),
-          ]),
-      ...(mode === "answered"
-        ? [
-            {
-              ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 4.5),
-              stopReason: "stop",
-            },
-          ]
-        : []),
-      {
-        ...turn("a5", keyed ? "assistant" : "toolResult", "Checking", {
-          ...(keyed ? check : {}),
-          turnBoundary: true,
-          continuation: { source: "exec" },
-        }),
-        ...(!keyed ? { toolCallId: "check", toolName: "exec" } : {}),
-      },
-      turn("a6", "assistant", "Verified", check),
-    ];
-    const props = threadProps("resume", "agent:main:dashboard:resume", messages, {
-      showToolCalls: !hidden,
-    });
-    const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
-    await start();
-    expectEntryText(container, "a6", "Verified");
-    if (hidden) {
-      expect(container.querySelector('[data-entry-id="a4"]')).toBeNull();
-    } else {
-      expect(container.querySelectorAll(replyName)).toHaveLength(1);
-      expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
-    }
-    const search = getTranscriptState(props.paneId).search;
-    search.toggle();
-    search.setQuery(compileTranscriptSearch("Verified"));
-    rerender();
-    await flushDeferredRowPrune();
-    expectEntryText(container, "a6", "Verified");
-    expect(container.querySelector('[data-entry-id="p2"], [data-entry-id="a4"]')).toBeNull();
-    requireElement(container, 'button[aria-label="Replying to Alice"]').click();
-    await waitForSolid(() => expectEntryText(container, "p2", "hey hey"));
-  },
-);
+it.each([
+  "keyed",
+  "unkeyed",
+  "hidden",
+  "answered",
+  "prior command",
+  "prior wake",
+  "sandbox",
+] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
+  const keyed = mode !== "unkeyed";
+  const prior = mode === "prior command" || mode === "prior wake" || mode === "sandbox";
+  const hidden = mode === "hidden" || mode === "answered" || prior;
+  const check = { runId: "check" };
+  const messages = [
+    ...(prior
+      ? [
+          turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
+          {
+            ...turn("call", "assistant", "", { runId: "earlier" }, 1.1),
+            stopReason: "toolUse",
+            content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
+          },
+          {
+            ...turn("result", "toolResult", "Done", { runId: "earlier" }, 1.2),
+            toolName: "exec",
+            toolCallId: "done",
+            details:
+              mode === "sandbox"
+                ? projectToolResultDetails({ status: "completed", exitCode: 0 }, 1024, {
+                    toolName: "exec",
+                  }).details
+                : { status: mode === "prior wake" ? "running" : "completed" },
+          },
+          {
+            ...turn(
+              "finished",
+              "assistant",
+              "Finished",
+              mode === "prior wake"
+                ? { runId: "settled", turnBoundary: true, continuation: { source: "exec" } }
+                : { runId: "earlier" },
+              1.3,
+            ),
+            stopReason: "stop",
+          },
+        ]
+      : [turn("p1", "user", "Earlier", bob)]),
+    keyedPrompt("build"),
+    ...(hidden
+      ? [
+          {
+            ...turn("a3", "assistant", "", { runId: "build" }),
+            ...openAIModel,
+            stopReason: "toolUse",
+            content: [{ type: "toolCall", id: "job", name: "exec", arguments: {} }],
+          },
+          {
+            ...turn("a4", "toolResult", "Started", { runId: "build" }),
+            toolName: "exec",
+            toolCallId: "job",
+          },
+        ]
+      : [
+          { ...deliveredSend({ kind: "session", sessionKey: "agent:main:other" }), timestamp: 3 },
+          turn("a4", "assistant", "Building", { runId: "build" }),
+        ]),
+    ...(mode === "answered"
+      ? [
+          {
+            ...turn("posted", "assistant", "I'll report back", { runId: "build" }, 4.5),
+            stopReason: "stop",
+          },
+        ]
+      : []),
+    {
+      ...turn("a5", keyed ? "assistant" : "toolResult", "Checking", {
+        ...(keyed ? check : {}),
+        turnBoundary: true,
+        continuation: { source: "exec" },
+      }),
+      ...(!keyed ? { toolCallId: "check", toolName: "exec" } : {}),
+    },
+    turn("a6", "assistant", "Verified", check),
+  ];
+  const props = threadProps("resume", "agent:main:dashboard:resume", messages, {
+    showToolCalls: !hidden,
+  });
+  const { container, start, rerender } = threadView(props, createTestTranscript(props.paneId));
+  await start();
+  expectEntryText(container, "a6", "Verified");
+  if (hidden) {
+    expect(container.querySelector('[data-entry-id="a4"]')).toBeNull();
+  } else {
+    expect(container.querySelectorAll(replyName)).toHaveLength(1);
+    expect(container.querySelector(replyName)?.textContent?.trim()).toBe("Alice");
+  }
+  const search = getTranscriptState(props.paneId).search;
+  search.toggle();
+  search.setQuery(compileTranscriptSearch("Verified"));
+  rerender();
+  await flushDeferredRowPrune();
+  expectEntryText(container, "a6", "Verified");
+  expect(container.querySelector('[data-entry-id="p2"], [data-entry-id="a4"]')).toBeNull();
+  requireElement(container, 'button[aria-label="Replying to Alice"]').click();
+  await waitForSolid(() => expectEntryText(container, "p2", "hey hey"));
+});
 
 it.each([false, true])(
   "keeps a direct answer unlabeled across tool activity with an unkeyed final (keyed start: %s)",
