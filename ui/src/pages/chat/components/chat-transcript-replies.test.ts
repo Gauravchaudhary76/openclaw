@@ -589,83 +589,117 @@ it.each([
   "sandbox failure",
   "polled",
   "unkeyed final",
+  "retired MCP",
 ] as const)("keeps the original prompt through an exec continuation (%s)", async (mode) => {
   const keyed = mode !== "unkeyed";
   const sandbox = mode === "sandbox" || mode === "sandbox failure";
   const prior = mode === "prior command" || mode === "prior wake" || mode === "polled" || sandbox;
-  const hidden = mode === "hidden" || mode === "answered" || mode === "unkeyed final" || prior;
+  const hidden =
+    mode === "hidden" ||
+    mode === "answered" ||
+    mode === "unkeyed final" ||
+    mode === "retired MCP" ||
+    prior;
   const check = { runId: "check" };
   const messages = [
-    ...(prior
+    ...(mode === "retired MCP"
       ? [
-          turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
-          {
-            ...turn("call", "assistant", "", { runId: "earlier" }, 1.1),
-            stopReason: "toolUse",
-            content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
-          },
+          turn("ask", "user", "First", { ...bob, idempotencyKey: "remote:user" }, 0.1),
           {
             ...turn(
-              "result",
+              "remote-job",
               "toolResult",
-              mode === "polled" ? "Command still running (session earlier-1, pid 22)." : "Done",
-              { runId: "earlier" },
-              1.2,
+              "The MCP server is still working on this call; it now runs in the background as session remote-1.",
+              { runId: "remote" },
+              0.2,
             ),
-            toolName: "exec",
-            toolCallId: "done",
-            details: sandbox
-              ? projectToolResultDetails(
-                  mode === "sandbox failure"
-                    ? { status: "failed", exitCode: null, durationMs: 0 }
-                    : { status: "completed", exitCode: 0 },
-                  1024,
-                  {
-                    toolName: "exec",
-                  },
-                ).details
-              : { status: mode === "prior wake" || mode === "polled" ? "running" : "completed" },
+            toolName: "shared__build",
+            toolCallId: "remote-job",
           },
-          ...(mode === "polled"
-            ? [
-                {
-                  ...turn("poll-call", "assistant", "", { runId: "earlier" }, 1.23),
-                  stopReason: "toolUse",
-                  content: [
-                    {
-                      type: "toolCall",
-                      id: "poll",
-                      name: "process",
-                      arguments: { action: "poll", sessionId: "earlier-1" },
-                    },
-                  ],
-                },
-                {
-                  ...turn("poll-result", "toolResult", "Done", { runId: "earlier" }, 1.25),
-                  toolName: "process",
-                  toolCallId: "poll",
-                  details: projectToolResultDetails(
-                    { status: "completed", sessionId: "earlier-1", exitCode: 0 },
-                    1024,
-                    { toolName: "process" },
-                  ).details,
-                },
-              ]
-            : []),
+          { ...turn("posted", "assistant", "Later", { runId: "remote" }, 0.3), stopReason: "stop" },
+          turn("interruption", "user", "Room?", { ...alice, idempotencyKey: "room:user" }, 0.4),
+          { ...turn("room", "assistant", "Four", { runId: "room" }, 0.5), stopReason: "stop" },
           {
             ...turn(
-              "finished",
+              "settle",
               "assistant",
-              "Finished",
-              mode === "prior wake"
-                ? { runId: "settled", turnBoundary: true, continuation: { source: "exec" } }
-                : { runId: "earlier" },
-              1.3,
+              "Done",
+              { runId: "settled", turnBoundary: true, continuation: { source: "exec" } },
+              0.6,
             ),
             stopReason: "stop",
           },
         ]
-      : [turn("p1", "user", "Earlier", bob)]),
+      : prior
+        ? [
+            turn("p1", "user", "Earlier", { ...bob, idempotencyKey: "earlier:user" }),
+            {
+              ...turn("call", "assistant", "", { runId: "earlier" }, 1.1),
+              stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "done", name: "exec", arguments: {} }],
+            },
+            {
+              ...turn(
+                "result",
+                "toolResult",
+                mode === "polled" ? "Command still running (session earlier-1, pid 22)." : "Done",
+                { runId: "earlier" },
+                1.2,
+              ),
+              toolName: "exec",
+              toolCallId: "done",
+              details: sandbox
+                ? projectToolResultDetails(
+                    mode === "sandbox failure"
+                      ? { status: "failed", exitCode: null, durationMs: 0 }
+                      : { status: "completed", exitCode: 0 },
+                    1024,
+                    {
+                      toolName: "exec",
+                    },
+                  ).details
+                : { status: mode === "prior wake" || mode === "polled" ? "running" : "completed" },
+            },
+            ...(mode === "polled"
+              ? [
+                  {
+                    ...turn("poll-call", "assistant", "", { runId: "earlier" }, 1.23),
+                    stopReason: "toolUse",
+                    content: [
+                      {
+                        type: "toolCall",
+                        id: "poll",
+                        name: "process",
+                        arguments: { action: "poll", sessionId: "earlier-1" },
+                      },
+                    ],
+                  },
+                  {
+                    ...turn("poll-result", "toolResult", "Done", { runId: "earlier" }, 1.25),
+                    toolName: "process",
+                    toolCallId: "poll",
+                    details: projectToolResultDetails(
+                      { status: "completed", sessionId: "earlier-1", exitCode: 0 },
+                      1024,
+                      { toolName: "process" },
+                    ).details,
+                  },
+                ]
+              : []),
+            {
+              ...turn(
+                "finished",
+                "assistant",
+                "Finished",
+                mode === "prior wake"
+                  ? { runId: "settled", turnBoundary: true, continuation: { source: "exec" } }
+                  : { runId: "earlier" },
+                1.3,
+              ),
+              stopReason: "stop",
+            },
+          ]
+        : [turn("p1", "user", "Earlier", bob)]),
     keyedPrompt("build"),
     ...(hidden
       ? [
