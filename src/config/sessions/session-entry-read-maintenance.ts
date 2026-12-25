@@ -1,50 +1,26 @@
 import { normalizeAgentId } from "../../routing/session-key.js";
 import { assertAgentDatabaseAdmitted } from "../../state/agent-database-admission.js";
-import { getRuntimeConfigSnapshot } from "../runtime-snapshot.js";
 import type { SessionEntrySummary } from "./session-accessor.types.js";
 import { listSessionChildEntriesReadOnly } from "./session-entry-children-read.js";
 import { readSessionEntryPages } from "./session-entry-read-pages.js";
 import { withSessionStoreReaderInWorker } from "./session-entry-read-runtime.js";
 import type { SessionStoreWorkerReadScope } from "./session-entry-read-runtime.types.js";
 import { sessionStoreLane } from "./session-transcript-worker-resources.js";
-import { resolveAllAgentSessionStoreTargetsAsync } from "./targets-runtime.js";
 import type { SessionStoreTarget } from "./targets.js";
 
-async function resolveChildStores(
-  params: SessionStoreWorkerReadScope & { assertCurrent?: () => void },
-) {
-  const config = getRuntimeConfigSnapshot();
-  const targets = config
-    ? await resolveAllAgentSessionStoreTargetsAsync(config, {
-        env: params.env,
-        assertCurrent: params.assertCurrent,
-      })
-    : [];
-  if (
-    !targets.some(
-      ({ agentId, storePath }) => agentId === params.agentId && storePath === params.storePath,
-    )
-  ) {
-    targets.push({ agentId: params.agentId, storePath: params.storePath });
-  }
-  return targets;
-}
-
-export async function collectSessionAncestors(
-  params: SessionStoreTarget & {
-    childStores?: readonly SessionStoreTarget[];
-    candidates: readonly SessionEntrySummary[];
-    preserveKeys?: Set<string>;
-    observedKeys?: Set<string>;
-    assertCurrent?: () => void;
-    env?: NodeJS.ProcessEnv;
-  },
-) {
+export async function collectSessionAncestors(params: {
+  childStores: readonly SessionStoreTarget[];
+  candidates: readonly SessionEntrySummary[];
+  preserveKeys?: Set<string>;
+  observedKeys?: Set<string>;
+  assertCurrent?: () => void;
+  env?: NodeJS.ProcessEnv;
+}) {
   const { candidates, preserveKeys = new Set<string>() } = params;
   if (!candidates.length) {
     return preserveKeys;
   }
-  const childStores = params.childStores ?? (await resolveChildStores(params));
+  const { childStores } = params;
   const pending = candidates.map(({ sessionKey }) => sessionKey);
   const seen = params.observedKeys ?? new Set<string>();
   for (const key of pending) {
@@ -118,7 +94,10 @@ export function withSessionRegistryEntriesInWorker(
 }
 
 export async function readExpiredCronRunEntriesInWorker(
-  input: SessionStoreWorkerReadScope & { updatedBefore: number; observedKeys?: Set<string> },
+  input: SessionStoreWorkerReadScope & {
+    updatedBefore: number;
+    readAncestors?: (entries: readonly SessionEntrySummary[]) => Promise<Set<string>>;
+  },
 ) {
   const expiredCronRuns = {
     agentId: normalizeAgentId(input.agentId),
@@ -147,15 +126,15 @@ export async function readExpiredCronRunEntriesInWorker(
           );
         }
       }
-      const parents = await collectSessionAncestors({
-        ...input,
-        candidates: entries,
-        assertCurrent: source.assertCurrent,
-      });
-      return {
-        entries: entries.filter(({ sessionKey }) => !parents.has(sessionKey)),
-        nextCronRunUpdatedAt,
-      };
+      if (input.readAncestors && entries.length) {
+        const parents = await input.readAncestors(entries);
+        source.assertCurrent();
+        return {
+          entries: entries.filter(({ sessionKey }) => !parents.has(sessionKey)),
+          nextCronRunUpdatedAt,
+        };
+      }
+      return { entries, nextCronRunUpdatedAt };
     },
     { lane: sessionStoreLane, dataOnly: true },
   );

@@ -2,6 +2,7 @@ import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core";
 import { resolveIdentityPathViaExistingAncestor } from "../../infra/path-existence.js";
 import { isIncognitoSessionKey, normalizeAgentId } from "../../routing/session-key.js";
+import { parseCronRunScopeSuffix } from "../../sessions/session-key-utils.js";
 import { sessionChanges } from "../../sessions/session-row-changes.js";
 import { matchesAgentDatabaseReadCandidatePath } from "../../state/openclaw-agent-db-resources.js";
 import { retainOpenClawAgentDatabaseReadCandidates } from "../../state/openclaw-agent-db.js";
@@ -202,24 +203,62 @@ export async function readPlacementSessionIdentityEvidence(
               }
             };
             assertCurrent();
-            for (const [index, group] of reads.entries()) {
+            for (const [groupIndex, group] of reads.entries()) {
               let evidence: SessionIdentityEvidenceResult[];
               try {
-                evidence = await expectDefined(
-                  owners[index],
-                  "retained evidence reader",
-                ).readIdentityEvidence(
-                  {
-                    identities: group.identities,
-                    env: prepared.env,
-                    continuation: continuations.find(
-                      ({ path: continuationPath, owner }) =>
-                        continuationPath === group.database.path &&
-                        owner.receipt.agentId === group.database.agentId,
-                    )?.owner.receipt,
-                  },
+                const reader = expectDefined(owners[groupIndex], "retained evidence reader");
+                const scope = {
+                  env: prepared.env,
+                  continuation: continuations.find(
+                    ({ path: continuationPath, owner }) =>
+                      continuationPath === group.database.path &&
+                      owner.receipt.agentId === group.database.agentId,
+                  )?.owner.receipt,
+                };
+                evidence = await reader.readIdentityEvidence(
+                  { identities: group.identities, ...scope },
                   signal,
                 );
+                const runs = evidence.flatMap((result, index) => {
+                  if (result.status !== "current") {
+                    return [];
+                  }
+                  const { baseSessionKey, runId } = parseCronRunScopeSuffix(result.sessionKey);
+                  return baseSessionKey && runId
+                    ? [{ index, key: result.sessionKey, baseSessionKey }]
+                    : [];
+                });
+                if (runs.length) {
+                  const rows = await reader.readExactEntries(
+                    {
+                      ...scope,
+                      sessionKeys: [
+                        ...new Set(runs.flatMap((run) => [run.key, run.baseSessionKey])),
+                      ],
+                      projection: "list",
+                    },
+                    signal,
+                  );
+                  const entries = new Map(
+                    rows.entries.map(({ sessionKey, entry }) => [sessionKey, entry]),
+                  );
+                  for (const { index, key, baseSessionKey } of runs) {
+                    const exact = entries.get(key);
+                    const base = entries.get(baseSessionKey);
+                    const marker = exact?.cronRunContinuation;
+                    if (
+                      exact &&
+                      exact.sessionId === group.identities[index]?.sessionId &&
+                      base &&
+                      base.sessionId !== exact.sessionId &&
+                      marker?.basePersisted &&
+                      marker.phase === "ready" &&
+                      !marker.ownerRunId
+                    ) {
+                      evidence[index] = { status: "absent" };
+                    }
+                  }
+                }
               } catch (error) {
                 signal?.throwIfAborted();
                 assertCurrent();

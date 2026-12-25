@@ -144,6 +144,45 @@ describe("worker placement session evidence", () => {
       }),
   );
 
+  it("retires a settled cron placement after rollover without deleting its lineage", () =>
+    withEvidenceState(async () => {
+      setRuntimeConfigSnapshot({});
+      const base = localPlacement("old", "agent:main:cron:job");
+      const run = localPlacement("old", `${base.sessionKey}:run:old`);
+      const continuation = { lifecycleRevision: "rev", basePersisted: true };
+      await writeSession(base);
+      await writeSession(run, { cronRunContinuation: { ...continuation, phase: "ready" } });
+      expect(await resolvePlacementEvidence(run)).toBe("current");
+      await writeSession({ ...base, sessionId: "next" });
+      const resolve = await createResolver([base, run]);
+      expect(await resolve(run)).toBe("absent");
+      expect(await resolve(base)).toBe("absent");
+      const placements = createWorkerSessionPlacementStore({
+        database: openOpenClawStateDatabase(),
+        now: () => 1000,
+      });
+      await placements.startDispatch({
+        agentId: run.agentId,
+        sessionKey: run.sessionKey,
+        sessionId: run.sessionId,
+      });
+      const retirement = createPlacementSessionRetirement({
+        placements,
+        environments: { get: () => undefined },
+        forceDestroyEnvironment: vi.fn(),
+        createSessionEvidenceResolver: createResolver,
+        reportChanges: (operation) => operation(),
+        warn: vi.fn(),
+      });
+      await retirement.reconcile();
+      expect(placements.get(run.sessionId)).toBeUndefined();
+      expect(sessionAccessor.loadSessionEntry(run)?.sessionId).toBe("old");
+      await writeSession(run, {
+        cronRunContinuation: { ...continuation, phase: "continuing", ownerRunId: "active" },
+      });
+      expect(await resolvePlacementEvidence(run)).toBe("current");
+    }));
+
   it("retires absent ownerless placements while retaining valid, unreadable, and claimed sessions", () =>
     withEvidenceState(async () => {
       setRuntimeConfigSnapshot({});

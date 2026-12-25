@@ -52,9 +52,7 @@ export function watchSessionAncestry() {
       return;
     }
     const kind = change.facts?.kind;
-    if (kind === "removed") {
-      changed = observedKeys.has(change.sessionKey);
-    } else if (kind === "entry" || kind === "replacement") {
+    if (kind === "entry" || kind === "replacement") {
       const entry = readPreparedSessionEntryChange(change, change.sessionKey)?.entry;
       changed =
         !entry ||

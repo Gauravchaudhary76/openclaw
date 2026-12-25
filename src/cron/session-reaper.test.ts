@@ -11,6 +11,7 @@ import { subagentRuns } from "../agents/subagents/registry/subagent-registry-mem
 import { clearSubagentRunsReadCacheForTest } from "../agents/subagents/registry/subagent-registry-state.js";
 import { setRuntimeConfigSnapshot } from "../config/config.js";
 import * as sessionAccessor from "../config/sessions/session-accessor.js";
+import * as childReads from "../config/sessions/session-entry-children-read.js";
 import * as maintenanceReads from "../config/sessions/session-entry-read-maintenance.js";
 import * as sessionEntryReader from "../config/sessions/session-entry-read-runtime.js";
 import { sessionStoreLane } from "../config/sessions/session-transcript-worker-resources.js";
@@ -21,6 +22,7 @@ import {
   listOpenClawRegisteredAgentDatabases,
   unregisterOpenClawAgentDatabase,
 } from "../state/openclaw-agent-db-registry.js";
+import { withAgentDatabaseCloseFence } from "../state/openclaw-agent-db-resources.js";
 import {
   closeOpenClawAgentDatabaseByPathAsync,
   closeOpenClawAgentDatabasesForTest,
@@ -28,6 +30,9 @@ import {
 import { isSameOpenClawAgentDatabasePath } from "../state/openclaw-agent-db.paths.js";
 import { createOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { drainSessionStateForTest } from "../test-utils/session-state-cleanup.js";
+import { cronTestDeps } from "./service.fixture-builders.test-support.js";
+import { createSessionReaperTimerHarness } from "./service.session-reaper.test-support.js";
+import { runCronSchedulerMaintenance } from "./service/scheduler-maintenance.js";
 import type { Logger } from "./service/state.js";
 import { sweepCronRunSessions as sweepCronRunSessionsImpl } from "./session-reaper.js";
 import { resetReaperThrottle, seedSessionEntries } from "./session-reaper.test-support.js";
@@ -135,6 +140,71 @@ describe("sweepCronRunSessions", () => {
     resetGeneratedMediaTaskActivityForTests();
     await state.cleanup();
     state = undefined;
+  });
+
+  it("defers expiry until the child inventory is available again", async () => {
+    const key = "agent:main:cron:job:run:stale";
+    await writeEntry(key, expiredRun("stale"));
+    await withAgentDatabaseCloseFence({ agentId: "research" }, () => sweep(now));
+    expect(readSessionEntries(storePath)[key]?.sessionId).toBe("stale");
+    await expectSweep(now + 5 * 60_000, 1);
+  });
+
+  it("batches retained parents across scheduled stores and retries after archival", async () => {
+    const agents = ["main", "research", "work"];
+    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {}, work: {} } } });
+    const store = (id = "main") => path.join(state!.sessionsDir(id), "sessions.json");
+    const scheduler = createSessionReaperTimerHarness().createState(
+      cronTestDeps({
+        storePath: state!.statePath("cron/jobs.json"),
+        log,
+        nowMs: () => now,
+        resolveSessionStoreAgentIds: async () => agents,
+        resolveSessionStorePath: store,
+      }),
+    );
+    scheduler.store = { version: 1, jobs: [] };
+    const parent = (id: string) => `agent:${id}:cron:job:run:old`;
+    const child = (id: string) => ({
+      agentId: "work",
+      storePath: store("work"),
+      sessionKey: `agent:work:dashboard:${id}`,
+    });
+    for (const agentId of agents) {
+      await replaceSessionEntry(
+        { agentId, storePath: store(agentId), sessionKey: parent(agentId) },
+        expiredRun(`old-${agentId}`),
+      );
+      await replaceSessionEntry(child(agentId), {
+        sessionId: `child-${agentId}`,
+        updatedAt: now,
+        spawnedBy: parent(agentId),
+      });
+    }
+    using reads = vi.spyOn(childReads, "listSessionChildEntriesReadOnly");
+    await runCronSchedulerMaintenance(scheduler);
+    expect(reads).toHaveBeenCalledTimes(agents.length);
+    for (const agentId of agents) {
+      expect(
+        sessionAccessor.loadSessionEntry({
+          agentId,
+          storePath: store(agentId),
+          sessionKey: parent(agentId),
+        }),
+      ).toBeDefined();
+      await patchSessionEntryCore(child(agentId), () => ({ archivedAt: now }));
+    }
+    now += 5 * 60_000;
+    await runCronSchedulerMaintenance(scheduler);
+    for (const agentId of agents) {
+      expect(
+        sessionAccessor.loadSessionEntry({
+          agentId,
+          storePath: store(agentId),
+          sessionKey: parent(agentId),
+        }),
+      ).toBeUndefined();
+    }
   });
 
   it("observes a committed deletion after an earlier sweep without host SQL", async () => {

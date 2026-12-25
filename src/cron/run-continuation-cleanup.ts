@@ -3,10 +3,8 @@ import { assertSubagentReadContext } from "../agents/subagents/registry/subagent
 import { getRuntimeConfig } from "../config/config.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import { deleteSessionEntryLifecycle } from "../config/sessions/session-accessor.js";
-import { collectSessionAncestors } from "../config/sessions/session-entry-read-maintenance.js";
 import { readSessionEntriesFromStoreInWorker } from "../config/sessions/session-entry-read-runtime.js";
 import { isPinnableSessionEntry } from "../config/sessions/session-pin-policy.js";
-import { watchSessionAncestry } from "../config/sessions/session-registry-maintenance.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import { getAgentEventLifecycleGeneration } from "../infra/agent-events.js";
 import { loadPendingSessionDeliveries } from "../infra/session-delivery-queue-storage.js";
@@ -20,6 +18,7 @@ import { parseCronRunScopeSuffix } from "../sessions/session-key-utils.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import type { OpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.types.js";
 import { prepareCronDescendantDeletion } from "./isolated-agent/run-subagent-registry.runtime.js";
+import { withCronRunMaintenance } from "./session-maintenance-inventory.js";
 
 function canRemoveCronRunContinuation(marker: SessionEntry["cronRunContinuation"]): boolean {
   if (!marker || marker.basePersisted !== true) {
@@ -101,40 +100,43 @@ export async function removeCronRunContinuationSessionIfIdle(
       if (descendants.hasUnsettled(sessionKey)) {
         return;
       }
-      using ancestry = watchSessionAncestry();
-      const parents = await collectSessionAncestors({
-        agentId,
-        storePath,
-        env: context.environment,
-        assertCurrent,
-        candidates: [{ sessionKey, entry: original }],
-        observedKeys: ancestry.observedKeys,
-      });
-      if (parents.has(sessionKey)) {
-        return;
-      }
-      await deleteSessionEntryLifecycle({
-        agentId,
-        env: context.environment,
-        commitGuard: () => {
-          assertCurrent();
-          ancestry.assertCurrent();
-          if (
-            descendants.hasUnsettled(sessionKey) ||
-            hasPendingGeneratedMediaTaskForSessionKey(sessionKey)
-          ) {
-            throw new Error("cron run continuation still has unsettled background work");
-          }
+      await withCronRunMaintenance(
+        {
+          stores: [{ agentId, storePath }],
+          env: context.environment,
+          assertCurrent,
         },
-        archiveTranscript: false,
-        expectedEntry: original,
-        expectedLifecycleRevision: original.lifecycleRevision,
-        expectedSessionId: original.sessionId,
-        expectedUpdatedAt: original.updatedAt,
-        requireWriteSuccess: true,
-        storePath,
-        target: { canonicalKey: sessionKey, storeKeys: [sessionKey] },
-      });
+        async ({ deletedAgents, readAncestors, assertCurrent: assertAncestryCurrent }) => {
+          if (deletedAgents.has(agentId)) {
+            return;
+          }
+          const parents = await readAncestors([{ sessionKey, entry: original }]);
+          if (parents.has(sessionKey)) {
+            return;
+          }
+          await deleteSessionEntryLifecycle({
+            agentId,
+            env: context.environment,
+            commitGuard: () => {
+              assertAncestryCurrent();
+              if (
+                descendants.hasUnsettled(sessionKey) ||
+                hasPendingGeneratedMediaTaskForSessionKey(sessionKey)
+              ) {
+                throw new Error("cron run continuation still has unsettled background work");
+              }
+            },
+            archiveTranscript: false,
+            expectedEntry: original,
+            expectedLifecycleRevision: original.lifecycleRevision,
+            expectedSessionId: original.sessionId,
+            expectedUpdatedAt: original.updatedAt,
+            requireWriteSuccess: true,
+            storePath,
+            target: { canonicalKey: sessionKey, storeKeys: [sessionKey] },
+          });
+        },
+      );
     },
   });
 }

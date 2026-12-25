@@ -19,6 +19,7 @@ import { SessionDeliveryDeadLetteredError } from "../infra/session-delivery-queu
 import { enqueueUnclaimedSessionDeliveryFixture } from "../infra/session-delivery-queue.test-helpers.js";
 import * as lifecycle from "../sessions/session-controller.lifecycle.js";
 import { createDeferredCore } from "../shared/deferred.js";
+import { withAgentDatabaseCloseFence } from "../state/openclaw-agent-db-resources.js";
 import { openOpenClawStateDatabase } from "../state/openclaw-state-db.js";
 import { captureOpenClawStateWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { setCanonicalUserPreferences } from "../state/user-preferences.js";
@@ -48,6 +49,17 @@ async function seedContinuation() {
 
 const withContinuation = (run: (context: QueueContext) => Promise<void>) =>
   withOpenClawTestState({ scenario: "minimal" }, async () => run(await seedContinuation()));
+
+it("defers idle deletion while a possible child store is closing", () =>
+  withContinuation(async (context) => {
+    setRuntimeConfigSnapshot({ agents: { entries: { main: {}, research: {} } } });
+    await withAgentDatabaseCloseFence({ agentId: "research" }, () =>
+      removeIdle(exact.sessionKey, undefined, context),
+    );
+    expect(loadSessionEntry(exact)?.sessionId).toBe("run-123");
+    await removeIdle(exact.sessionKey, undefined, context);
+    expect(loadSessionEntry(exact)).toBeUndefined();
+  }));
 
 it("keeps the exact run while an open child still refers to it after settlement", () =>
   withContinuation(async (context) => {
