@@ -142,7 +142,11 @@ it("retains source dependencies after a slow scan but stops a stalled scan", asy
   expect(inspect()).toMatchObject({ complete: true, worktreeIds: [source.id] });
   clock.mockReturnValueOnce(0).mockReturnValue(30_000);
   expect(inspect).toThrow(
-    expect.objectContaining({ name: "WorktreeSourceInspectionTimeoutError" }),
+    expect.objectContaining({
+      name: "WorktreeSourceInspectionTimeoutError",
+      message:
+        "OpenClaw timed out checking the worktree source after 30 seconds. Wait for disk activity to settle, then retry.",
+    }),
   );
 });
 

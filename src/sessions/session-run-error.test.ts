@@ -102,7 +102,7 @@ it.each([
     "Make sure it is still installed and any update has finished, open Skills, choose Refresh, and try again.",
   ],
   [
-    "Error: OpenClaw timed out checking the worktree source after 30 seconds. Wait for disk activity to settle, then retry in this session.",
+    "Error: OpenClaw timed out checking the worktree source after 30 seconds. Wait for disk activity to settle, then retry.",
     "OpenClaw timed out checking the worktree source after 30 seconds.",
     "Wait for disk activity to settle, then retry in this session.",
     ["retry"],

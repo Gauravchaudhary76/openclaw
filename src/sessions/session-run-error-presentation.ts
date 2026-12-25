@@ -23,7 +23,11 @@ import {
 import { SKILL_READ_RECOVERY_COPY } from "../skills/skill-read-error.js";
 
 const managedWorktreeRecovery = {
-  ...worktreeSourceFailures,
+  inspectionTimeout: {
+    ...worktreeSourceFailures.inspectionTimeout,
+    description: "Wait for disk activity to settle, then retry in this session.",
+  },
+  unavailableMetadata: worktreeSourceFailures.unavailableMetadata,
   bindingChanged: {
     title: "OpenClaw could not start this run because the managed worktree binding changed.",
     description: "Check the session's worktree before retrying.",
@@ -176,9 +180,12 @@ export function renderManagedWorktreeFailureCopy(diagnostic: string): string | u
   }
   const sourceFailure = diagnostic.replace(/^Error: /u, "");
   if (
-    Object.values(worktreeSourceFailures).some(
-      (copy) => sourceFailure === formatRunFailurePresentationText(copy),
-    )
+    sourceFailure === formatRunFailurePresentationText(worktreeSourceFailures.inspectionTimeout)
+  ) {
+    return formatRunFailurePresentationText(managedWorktreeRecovery.inspectionTimeout);
+  }
+  if (
+    sourceFailure === formatRunFailurePresentationText(worktreeSourceFailures.unavailableMetadata)
   ) {
     return sourceFailure;
   }
